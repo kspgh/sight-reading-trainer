@@ -142,7 +142,8 @@ MuseScore {
 			//tempoElement.followText = true;//valid in earlier Musescore versions
 			tempoElement.tempoFollowText = true;//valid since 3.6, maybe even a little earlier.
 		}else{
-			console.log("Error: found tempo Element: " + tempoElement);
+			tempoElement.text = '<sym>metNoteQuarterUp</sym>' + ' = ' + tempo;
+			tempoElement.tempo = tempo / 60;
 		}
 		return;
 	}
@@ -199,7 +200,7 @@ MuseScore {
     onRun: {
 		if ((mscoreMajorVersion == 3) && (mscoreMinorVersion == 0) && (mscoreUpdateVersion < 5)) {
 			console.log(qsTr("Unsupported MuseScore version.\nTempoChanges needs v3.0.5 or above.\n"));
-            pluginId.parent.Window.window.close();
+            quit();
             return;
 		}
 	}
@@ -694,15 +695,27 @@ MuseScore {
 			measures++;
 		}
 
-		//var score = newScore("Random.mscz", "piano", measures);
-		var score = newScore("Random.mscz", "x", measures); //creates a crash if eights rest are applied. don't know why
-		//var score = newScore("Random.mscz", "grand-piano", measures);
-		//var score = newScore("Random.mscz", "violin", measures);
-		
+		// MuseScore 4 cannot open a score created with newScore(), so fill the open one.
+		var score = curScore;
+		if(!score){
+			statusLabel.text = "First create an empty score (File > New, 4/4), then run the plugin again.";
+			return false;
+		}
+		var check = score.newCursor();
+		check.track = 0;
+		check.rewind(0);
+		while(check.segment){
+			if(check.element && check.element.type == Element.CHORD){
+				statusLabel.text = "This score already has notes. Open an empty score and try again.";
+				return false;
+			}
+			check.next();
+		}
+
 		score.startCmd();
-		//trying to add a bass clef "F" but it does not work this way :-(
-		//score.appendPart("grand-piano");
-		//score.appendPartByMusicXmlId("grand-piano");
+		if(score.nmeasures < measures){
+			score.appendMeasures(measures - score.nmeasures);
+		}
 
 		score.addText("title", "Sight Reading Trainer");
 		var trainingMeasures = measures; 
@@ -743,7 +756,7 @@ MuseScore {
 
 		var noteSet = createNoteSet(minNoteInt, maxNoteInt);
 			
-		var measureIndex = realMeasures;
+		var measureIndex = countIn ? realMeasures - 1 : realMeasures;
 		while(0 < measureIndex){
 			console.log("measureIndex/realMeasures: " + measureIndex + "/" + realMeasures);
 			measureIndex--;
@@ -883,6 +896,7 @@ MuseScore {
 		console.log("all notes set, end script");
 		//Qt.quit();
 		score.endCmd(false);
+		return true;
 	
 	}
 	
@@ -1288,14 +1302,19 @@ MuseScore {
 						// resetToDefaultConfig();
                   // }
             // }
+			Label {
+				id: statusLabel
+				Layout.columnSpan: 2
+				Layout.maximumWidth: 380
+				wrapMode: Text.WordWrap
+				color: "red"
+			}
             Button {
                   id: applyButton
                   //Layout.columnSpan: 2
                   text: qsTranslate("PrefsDialogBase", "Create Training Sheet")
                   onClicked: {
-                        applySiteReadingTrainer();
-                        pluginId.parent.Window.window.close();
-						Qt.quit();
+                        if(applySiteReadingTrainer()) quit();
                   }
             }
             Button {
@@ -1303,25 +1322,19 @@ MuseScore {
                   //Layout.columnSpan: 2
                   text: qsTranslate("PrefsDialogBase", "Exit")
                   onClicked: {
-                        pluginId.parent.Window.window.close();
-						Qt.quit();
+                        quit();
                   }
             }
       }
 
       Keys.onEscapePressed: {
-            pluginId.parent.Window.window.close();
-			Qt.quit();
+            quit();
       }
       Keys.onReturnPressed: {
-            applySiteReadingTrainer();
-            pluginId.parent.Window.window.close();
-			Qt.quit();
+            if(applySiteReadingTrainer()) quit();
       }
       Keys.onEnterPressed: {
-            applySiteReadingTrainer();
-            pluginId.parent.Window.window.close();
-			Qt.quit();
+            if(applySiteReadingTrainer()) quit();
       }
 	  // Keys.onPressed: {
 		// console.log("event.key: " + event.key);
