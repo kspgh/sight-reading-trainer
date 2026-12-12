@@ -49,6 +49,7 @@ import QtQuick.Layouts
 import QtQuick.Window
 
 import MuseScore
+import FileIO 3.0
 
 MuseScore {
 	menuPath: "Plugins.SightReadingTrainer"
@@ -60,15 +61,6 @@ MuseScore {
 
 	width: 400
 	height: 900
-
-	function addRandomNote(noteSet, cursor) { 
-
-		var idx = Math.floor(Math.random() * noteSet.length);
-		// console.log("add random Note, idx: " + idx);
-		// console.log("add random Note: " + noteSet[idx]);
-		cursor.addNote(noteSet[idx]);
-		//cursor.next(); do not add a next call here! it will add rests.
-	}
 
 	function createNoteSet(minNoteInt, maxNoteInt){
 				   //C	D   E   F   G   A   B
@@ -116,38 +108,6 @@ MuseScore {
 	}
 
      
-	function findExistingTempoElement(segment)
-	{ //look in reverse order, there might be multiple TEMPO_TEXTs attached
-		// in that case MuseScore uses the last one in the list
-		for (var i = segment.annotations.length; i-- > 0; ) {
-			  if (segment.annotations[i].type === Element.TEMPO_TEXT) {
-					return (segment.annotations[i]);
-			  }
-		}
-		return undefined; //invalid - no tempo text found
-	}
-	  
-	function setTempo(cursor, tempo){
-		
-		var tempoElement = findExistingTempoElement(cursor.segment);
-		if(undefined == tempoElement){
-			console.log("no tempo Element found");
-			tempoElement = newElement(Element.TEMPO_TEXT);
-			tempoElement.text = /*beatBaseItem.sym +*/'<sym>metNoteQuarterUp</sym>' + ' = ' + tempo;
-			tempoElement.visible = true; //visible;
-			
-			cursor.add(tempoElement); //first add tempoElement then change the actual tempo!!
-			console.log("tempo: " + tempo);
-			tempoElement.tempo = tempo / 60; //set the "Musescore" Tempo
-			//tempoElement.followText = true;//valid in earlier Musescore versions
-			tempoElement.tempoFollowText = true;//valid since 3.6, maybe even a little earlier.
-		}else{
-			tempoElement.text = '<sym>metNoteQuarterUp</sym>' + ' = ' + tempo;
-			tempoElement.tempo = tempo / 60;
-		}
-		return;
-	}
-	  
 	function getFloatFromInput(input)
 	{
 		var value = input.text;
@@ -171,9 +131,15 @@ MuseScore {
 		return getFloatFromInput(input);// / 60;
 	}
 	
+	FileIO {
+		id: scoreFile
+		onError: function(msg){ console.log(msg) }
+	}
+
 	Settings {
 		id: settings
 		category: "siteReadingTrainer"
+		property alias scoreType: scoreType.currentIndex
 		property alias bpmValue: bpmValue.text
 		property alias numMeasures: numMeasures.text
 		property alias countInCB: countInCB.checked
@@ -671,237 +637,154 @@ MuseScore {
 		minNote.text = "" + minNoteInt;
 	}
 	
-	function applySiteReadingTrainer(){
-		var tempo		= 50; // bpm
-		var measures    = 4;  //in 4/4 default time signature, 1 measure to count in
-		var numerator   = 4;  //const!
-		var denominator = 4;  //const!
-		var countIn		= true;
-		// --- end config ---
-		
-		var strCountIn = "yes";
+	// MuseScore 4 cannot open a score made with newScore(), so we write a
+	// MusicXML file and open that. Durations are counted in 16th notes.
+	function randomMeasure(noteSet){
+		var durations = [
+			{ len: 16, note: wholeNoteCB.checked,     rest: wholeRestCB.checked },
+			{ len: 8,  note: halfNoteCB.checked,      rest: halfRestCB.checked },
+			{ len: 4,  note: quarterNoteCB.checked,   rest: quarterRestCB.checked },
+			{ len: 2,  note: eightsNoteCB.checked,    rest: eightsRestCB.checked },
+			{ len: 1,  note: sixteenthNoteCB.checked, rest: sixteenthRestCB.checked }
+		];
+		var maxRests = getFloatFromInput(maxRestsInput);
+		var remaining = 16;
+		var rests = 0;
+		var lastWasRest = false;
+		var events = [];
+		while(0 < remaining){
+			// no two rests in a row, and at most maxRests per measure
+			var restOk = !lastWasRest && rests < maxRests;
+			var choices = [];
+			for(var i = 0; i < durations.length; i++){
+				var d = durations[i];
+				if(d.len > remaining) continue;
+				if(d.note) choices.push({ len: d.len, rest: false });
+				if(d.rest && restOk) choices.push({ len: d.len, rest: true });
+			}
+			if(0 == choices.length){
+				// nothing selected fits: fill the rest of the measure with rests
+				for(var f = 16; f >= 1; f /= 2){
+					if(f <= remaining){
+						events.push({ len: f, rest: true });
+						remaining -= f;
+					}
+				}
+				break;
+			}
+			var event = choices[Math.floor(Math.random() * choices.length)];
+			if(!event.rest) event.pitch = noteSet[Math.floor(Math.random() * noteSet.length)];
+			else rests++;
+			lastWasRest = event.rest;
+			remaining -= event.len;
+			events.push(event);
+		}
+		return events;
+	}
 
-        if (countInCB.checked){
-			countIn = true;
+	function escapeXml(text){
+		return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+	}
+
+	function noteXml(event, staff){
+		var types = { 16: "whole", 8: "half", 4: "quarter", 2: "eighth", 1: "16th" };
+		var xml = "<note>";
+		if(event.rest){
+			xml += (16 == event.len) ? '<rest measure="yes"/>' : "<rest/>";
 		}else{
-			countIn = false;
+			var steps  = ["C","C","D","D","E","F","F","G","G","A","A","B"];
+			var alters = [ 0,  1,  0,  1,  0,  0,  1,  0,  1,  0,  1,  0 ];
+			var pc = event.pitch % 12;
+			xml += "<pitch><step>" + steps[pc] + "</step>";
+			if(alters[pc]) xml += "<alter>1</alter>";
+			xml += "<octave>" + (Math.floor(event.pitch / 12) - 1) + "</octave></pitch>";
 		}
-		tempo = getTempoFromInput(bpmValue);
-		measures = getFloatFromInput(numMeasures);
-		
-		if(!countIn) strCountIn = "no";
-		console.log("count In: " + countIn);
-		if(countIn){
-			measures++;
-		}
+		xml += "<duration>" + event.len + "</duration><voice>" + (staff * 4 - 3) + "</voice>";
+		xml += "<type>" + types[event.len] + "</type><staff>" + staff + "</staff></note>\n";
+		return xml;
+	}
 
-		// MuseScore 4 cannot open a score created with newScore(), so fill the open one.
-		var score = curScore;
-		if(!score){
-			statusLabel.text = "First create an empty score (File > New, 4/4), then run the plugin again.";
+	// layout: 0 = piano (both clefs), 1 = treble clef, 2 = bass clef.
+	// The bass clef uses the selected note range one octave lower.
+	function createMusicXml(title, layout, noteSet, measures, countIn, tempo){
+		var lower = noteSet.map(function(pitch){ return pitch - 12; });
+		var staves = (0 == layout) ? [noteSet, lower] : (1 == layout) ? [noteSet] : [lower];
+		var clefs  = (0 == layout) ? ["G", "F"]       : (1 == layout) ? ["G"]     : ["F"];
+
+		var xml = '<?xml version="1.0" encoding="UTF-8"?>\n<score-partwise version="4.0">\n';
+		xml += "<work><work-title>" + escapeXml(title) + "</work-title></work>\n";
+		xml += '<identification><creator type="composer">' + escapeXml(createConfigInfo()) + "</creator></identification>\n";
+		xml += '<part-list><score-part id="P1"><part-name>Piano</part-name>';
+		xml += '<score-instrument id="P1-I1"><instrument-name>Piano</instrument-name></score-instrument>';
+		xml += '<midi-instrument id="P1-I1"><midi-program>1</midi-program></midi-instrument></score-part></part-list>\n';
+		xml += '<part id="P1">\n';
+
+		var total = countIn ? measures + 1 : measures;
+		for(var m = 0; m < total; m++){
+			xml += '<measure number="' + (m + 1) + '">\n';
+			if(0 == m){
+				xml += "<attributes><divisions>4</divisions><key><fifths>0</fifths></key>";
+				xml += "<time><beats>4</beats><beat-type>4</beat-type></time>";
+				xml += "<staves>" + staves.length + "</staves>";
+				for(var c = 0; c < clefs.length; c++){
+					xml += '<clef number="' + (c + 1) + '"><sign>' + clefs[c] + "</sign><line>" + ("G" == clefs[c] ? 2 : 4) + "</line></clef>";
+				}
+				xml += "</attributes>\n";
+				xml += '<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit>';
+				xml += "<per-minute>" + tempo + "</per-minute></metronome></direction-type>";
+				xml += '<staff>1</staff><sound tempo="' + tempo + '"/></direction>\n';
+			}
+			for(var s = 0; s < staves.length; s++){
+				if(0 < s) xml += "<backup><duration>16</duration></backup>\n";
+				var events = (countIn && 0 == m) ? [{ len: 16, rest: true }] : randomMeasure(staves[s]);
+				for(var e = 0; e < events.length; e++){
+					xml += noteXml(events[e], s + 1);
+				}
+			}
+			xml += "</measure>\n";
+		}
+		return xml + "</part>\n</score-partwise>\n";
+	}
+
+	// first unused "Sight Reading <layout> <n>" in the MuseScore scores folder
+	function nextScoreName(folder, layout){
+		var base = "Sight Reading " + ["Piano", "Treble", "Bass"][layout] + " ";
+		for(var n = 1; ; n++){
+			var used = [".musicxml", ".mscz"].some(function(ext){
+				scoreFile.source = folder + base + n + ext;
+				return scoreFile.exists();
+			});
+			if(!used) return base + n;
+		}
+	}
+
+	function applySiteReadingTrainer(){
+		var tempo = getTempoFromInput(bpmValue);
+		var measures = getIntFromInput(numMeasures);
+
+		validateMinMaxNote();
+		var minNoteInt = getIntFromInput(minNote);
+		var noteSet = createNoteSet(minNoteInt, getIntFromInput(maxNote));
+		if(0 == noteSet.length) noteSet = [minNoteInt];
+
+		var folder = scoreFile.homePath() + "/Documents/MuseScore4/Scores/";
+		var layout = scoreType.currentIndex;
+		var title = nextScoreName(folder, layout);
+		var xml = createMusicXml(title, layout, noteSet, measures, countInCB.checked, tempo);
+
+		var path = folder + title + ".musicxml";
+		scoreFile.source = path;
+		if(!scoreFile.write(xml)){
+			statusLabel.text = "Could not write " + path;
 			return false;
 		}
-		var check = score.newCursor();
-		check.track = 0;
-		check.rewind(0);
-		while(check.segment){
-			if(check.element && check.element.type == Element.CHORD){
-				statusLabel.text = "This score already has notes. Open an empty score and try again.";
-				return false;
-			}
-			check.next();
+		if(!readScore(path)){
+			statusLabel.text = "Saved, but could not open " + path;
+			return false;
 		}
-
-		score.startCmd();
-		if(score.nmeasures < measures){
-			score.appendMeasures(measures - score.nmeasures);
-		}
-
-		score.addText("title", "Sight Reading Trainer");
-		var trainingMeasures = measures; 
-		if(countIn){
-			trainingMeasures--;
-		}
-		//score.addText("subtitle", "Time Signature: " + numerator + "/" + denominator +", Measures: " + trainingMeasures + ", Count in: " + strCountIn);
-		score.addText("composer", createConfigInfo());
-
-		var cursor = score.newCursor();
-		cursor.track = 0;
-		cursor.rewind(0);
-		
-		// write the time like 4/4 or 3/4 to the score direct after violin clef
-		var ts = newElement(Element.TIMESIG);
-		ts.timesig = fraction(numerator, denominator);
-		cursor.add(ts);
-		
-		setTempo(cursor, tempo);
-		
-		var realMeasures = Math.ceil(measures * denominator / numerator);
-		console.log("realMeasures: " + realMeasures);
-		var notes = realMeasures * 16; //number of 1/16th notes, always the highest possible value allowed
-		
-		if(countIn){		
-			console.log("add count in measure");
-			cursor.setDuration(1, 1);
-			cursor.addRest();
-			notes = notes - 16;
-		}
-		console.log("Number of sixteenth Notes to add: " + notes);
-		
-		validateMinMaxNote();
-		var maxNoteInt = getIntFromInput(maxNote);
-		console.log("maxNoteInt: " + maxNoteInt);
-		var minNoteInt = getIntFromInput(minNote);
-		console.log("minNoteInt: " + minNoteInt);
-
-		var noteSet = createNoteSet(minNoteInt, maxNoteInt);
-			
-		var measureIndex = countIn ? realMeasures - 1 : realMeasures;
-		while(0 < measureIndex){
-			console.log("measureIndex/realMeasures: " + measureIndex + "/" + realMeasures);
-			measureIndex--;
-			var notesIndex = 16; //max allowed resolution
-			
-			//allow max number of rests in one measure to avoid measures which only contain rests...
-			var maxRestsInAMeasure = getFloatFromInput(maxRestsInput);
-			var restCount = 1;
-			//if true then the last note added was a rest. we don't want two subsequent rests
-			// independent from value of maxRestInAMeasure.
-			var noSubsequentRests = false;
-			
-			while(0 < notesIndex){ //max notes are sixteenth notes!!
-				var rand = Math.floor((Math.random() * 10) + 1);
-				//console.log("random duration: " + rand);
-				// whole note
-				if(wholeNoteCB.checked && (16 == notesIndex) && (1 == rand)){
-					console.log("add whole note");
-					cursor.setDuration(1, 1);
-					addRandomNote(noteSet, cursor);
-					noSubsequentRests = false;//fine to add a rest even though this was a whole note so there is no space
-					notesIndex = notesIndex - 16;
-					break;
-				}
-				// whole rests
-				else if(wholeRestCB.checked && (16 == notesIndex) && (2 == rand)){
-					if(maxRestsInAMeasure < restCount){
-						continue;
-					}
-					if(noSubsequentRests) {
-						continue;
-					}
-					restCount++;
-					console.log("add whole rest");
-					cursor.setDuration(1, 1);
-					cursor.addRest();
-					noSubsequentRests = true;//next add must be a note
-					notesIndex = notesIndex - 16;
-					break;
-				}
-				// half note
-				else if(halfNoteCB.checked && (8 <= notesIndex) && (3 == rand)){
-					console.log("add half note");
-					//cursor.setDuration(3, 4);
-					cursor.setDuration(1, 2);
-					addRandomNote(noteSet, cursor);
-					noSubsequentRests = false;//next add might be a rest or note
-					notesIndex = notesIndex - 8;
-				}
-				// half rests
-				else if((halfRestCB.checked && 8 <= notesIndex) && (4 == rand)){
-					if(maxRestsInAMeasure < restCount){
-						continue;
-					}
-					if(noSubsequentRests) {
-						continue;
-					}
-					restCount++;
-					console.log("add half rest");
-					cursor.setDuration(1, 2);
-					cursor.addRest();
-					noSubsequentRests = true;//next add must be a note
-					notesIndex = notesIndex - 8;
-				}
-				// quarter note
-				else if(quarterNoteCB.checked && (4 <= notesIndex) && (5 == rand)){
-					console.log("add quarter note");
-					cursor.setDuration(1, 4);
-					addRandomNote(noteSet, cursor);
-					noSubsequentRests = false;//next add might be a rest or note
-					notesIndex = notesIndex - 4;
-				}
-				// quarter rests
-				else if(quarterRestCB.checked && (4 <= notesIndex) && (6 == rand)){
-					if(maxRestsInAMeasure < restCount){
-						continue;
-					}
-					if(noSubsequentRests) {
-						continue;
-					}
-					restCount++;
-					console.log("add quarter rest");
-					cursor.setDuration(1, 4);
-					cursor.addRest();
-					noSubsequentRests = true;//next add must be a note
-					notesIndex = notesIndex - 4;
-				}
-				// eights note
-				else if(eightsNoteCB.checked && (2 <= notesIndex) && (7 == rand)){
-					console.log("add eights note");
-					cursor.setDuration(1, 8);
-					addRandomNote(noteSet, cursor);
-					noSubsequentRests = false;//next add might be a rest or note
-					notesIndex = notesIndex - 2;
-				}
-				// eights rests
-				else if(eightsRestCB.checked && (2 <= notesIndex) && (8 == rand)){
-					if(maxRestsInAMeasure < restCount){
-						continue;
-					}
-					if(noSubsequentRests) {
-						continue;
-					}
-					restCount++;
-					console.log("add eights rest");
-					cursor.setDuration(1, 8);
-					cursor.addRest();
-					noSubsequentRests = true;//next add must be a note
-					notesIndex = notesIndex - 2;
-				}
-				// sixteenth note
-				else if(sixteenthNoteCB.checked && (1 <= notesIndex) && (9 == rand)){
-					console.log("add sixteenth note");
-					cursor.setDuration(1, 16);
-					addRandomNote(noteSet, cursor);
-					noSubsequentRests = false;//next add might be a rest or note
-					notesIndex--;
-				}
-				// sixteenth rest
-				else if(sixteenthRestCB.checked && (1 <= notesIndex) && (10 == rand)){
-					if(maxRestsInAMeasure < restCount){
-						continue;
-					}
-					if(noSubsequentRests) {
-						continue;
-					}
-					restCount++;
-					console.log("add sixteenth rest");
-					cursor.setDuration(1, 16);
-					cursor.addRest();
-					noSubsequentRests = true;//next add must be a note
-					notesIndex--;
-				}
-			}
-		}			
-
-		console.log("all notes set, end script");
-		//Qt.quit();
-		score.endCmd(false);
 		return true;
-	
 	}
-	
 
-	
 	GridLayout {
             id: 'mainLayout'
             anchors.fill: parent
@@ -965,6 +848,13 @@ MuseScore {
                   text: qsTr("Version: " + version)
 				  Layout.columnSpan: 2
             }
+			Label {
+				text: qsTr("New score:")
+			}
+			ComboBox {
+				id: scoreType
+				model: ["Piano (both clefs)", "Treble clef", "Bass clef"]
+			}
             Label {
                   text: qsTr("BPM:")
             }
