@@ -639,7 +639,43 @@ MuseScore {
 	
 	// MuseScore 4 cannot open a score made with newScore(), so we write a
 	// MusicXML file and open that. Durations are counted in 16th notes.
-	function randomMeasure(noteSet){
+	// How often each melodic interval should occur, relative to the others.
+	// Index 0 is a repeated note, 1 a 2nd, 2 a 3rd ... 7 an octave, 8 anything wider.
+	property var intervalWeights: [10, 40, 22, 12, 9, 3, 2, 1.5, 0.5]
+
+	// position of a pitch on the staff (C sharp counts as C)
+	function staffStep(pitch){
+		var steps = [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6];
+		return Math.floor(pitch / 12) * 7 + steps[pitch % 12];
+	}
+
+	// Pick an interval size by weight, then one of the notes that far from the
+	// previous one. Only interval sizes that fit in the note range are considered.
+	function pickPitch(noteSet, previous){
+		if(undefined === previous){
+			return noteSet[Math.floor(Math.random() * noteSet.length)];
+		}
+		var groups = {};
+		for(var i = 0; i < noteSet.length; i++){
+			var size = Math.min(Math.abs(staffStep(noteSet[i]) - staffStep(previous)), 8);
+			if(!groups[size]) groups[size] = [];
+			groups[size].push(noteSet[i]);
+		}
+		var sizes = Object.keys(groups);
+		var total = 0;
+		for(var j = 0; j < sizes.length; j++) total += intervalWeights[sizes[j]];
+		var r = Math.random() * total;
+		var k = 0;
+		while(k < sizes.length - 1 && r >= intervalWeights[sizes[k]]){
+			r -= intervalWeights[sizes[k]];
+			k++;
+		}
+		var notes = groups[sizes[k]];
+		return notes[Math.floor(Math.random() * notes.length)];
+	}
+
+	// melody remembers the previous pitch of one staff across measures
+	function randomMeasure(noteSet, melody){
 		var durations = [
 			{ len: 16, note: wholeNoteCB.checked,     rest: wholeRestCB.checked },
 			{ len: 8,  note: halfNoteCB.checked,      rest: halfRestCB.checked },
@@ -673,7 +709,7 @@ MuseScore {
 				break;
 			}
 			var event = choices[Math.floor(Math.random() * choices.length)];
-			if(!event.rest) event.pitch = noteSet[Math.floor(Math.random() * noteSet.length)];
+			if(!event.rest) event.pitch = melody.pitch = pickPitch(noteSet, melody.pitch);
 			else rests++;
 			lastWasRest = event.rest;
 			remaining -= event.len;
@@ -719,6 +755,7 @@ MuseScore {
 		xml += '<midi-instrument id="P1-I1"><midi-program>1</midi-program></midi-instrument></score-part></part-list>\n';
 		xml += '<part id="P1">\n';
 
+		var melodies = [{}, {}];
 		var total = countIn ? measures + 1 : measures;
 		for(var m = 0; m < total; m++){
 			xml += '<measure number="' + (m + 1) + '">\n';
@@ -736,7 +773,7 @@ MuseScore {
 			}
 			for(var s = 0; s < staves.length; s++){
 				if(0 < s) xml += "<backup><duration>16</duration></backup>\n";
-				var events = (countIn && 0 == m) ? [{ len: 16, rest: true }] : randomMeasure(staves[s]);
+				var events = (countIn && 0 == m) ? [{ len: 16, rest: true }] : randomMeasure(staves[s], melodies[s]);
 				for(var e = 0; e < events.length; e++){
 					xml += noteXml(events[e], s + 1);
 				}
