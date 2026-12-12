@@ -60,54 +60,42 @@ MuseScore {
 	id: 'pluginId'
 
 	width: 400
-	height: 900
+	height: 660
 
-	function createNoteSet(minNoteInt, maxNoteInt){
-				   //C	D   E   F   G   A   B
-		var cdur = [ 0, 2,  4,  5,  7,  9, 11 ];
-		var octave = -1;
-		var cMajAll = new Array();
-		for(var k=0; k < (88-48); k++){
-			if(0 == (k % 7)){
-				octave++;
-			}
-			cMajAll[k] = cdur[(k % 7)] + 48 + (octave * 12);
-			//console.log("octave: " + octave);
-		}
-		console.log("cMajAll length: " + cMajAll.length);
-		console.log("cMajAll: " + cMajAll);
-		
-		var noteSet = new Array();
-		var start = 0;
-		var stop = 0;
-		for(var l = 0; l< cMajAll.length; l++){
-			if((0 == start) && (minNoteInt <= cMajAll[l])){
-				start = l;
-			}
-			if((0 == stop) && (maxNoteInt <= cMajAll[l])){
-				stop = l;
+function createNoteSet(minNoteInt, maxNoteInt){
+		var cMajor = [0, 2, 4, 5, 7, 9, 11];
+		var noteSet = [];
+		for(var pitch = minNoteInt; pitch < maxNoteInt; pitch++){
+			if(!onlyCmajCB.checked || cMajor.indexOf(pitch % 12) >= 0){
+				noteSet.push(pitch);
 			}
 		}
-		// console.log("start: " + start);
-		// console.log("stop: " + stop);
-		
-		if(onlyCmajCB.checked){
-			console.log("only Cmaj");
-			for(var i = 0; i < (stop - start); i++){
-				noteSet[i] = cMajAll[i + start];
-			}
-			
-		}else{
-			console.log("all notes");
-			for(var j = 0; j< (maxNoteInt - minNoteInt); j++){
-				noteSet[j] = j + minNoteInt;
-			}
-		}
-		console.log("noteSet: " + noteSet);
 		return noteSet;
 	}
 
-     
+	// Ranges are sounding pitches; max is one above the highest note.
+	// clef is an index into the clef list. levelShift moves the training
+	// levels, which are written around C4, into the voice's range.
+	function voiceList(){
+		return [
+			{ name: "Bass",     clef: 2, min: 40, max: 65, levelShift: -12 }, // E2 - E4
+			{ name: "Tenor",    clef: 3, min: 48, max: 70, levelShift: -12 }, // C3 - A4
+			{ name: "Alto",     clef: 1, min: 55, max: 77, levelShift: 0 },   // G3 - E5
+			{ name: "Soprano",  clef: 1, min: 60, max: 82, levelShift: 0 },   // C4 - A5
+			{ name: "Piano",    clef: 0, min: 60, max: 80, levelShift: 0 },   // C4 - G5
+			{ name: "Clarinet", clef: 1, min: 52, max: 85, levelShift: 0 },   // E3 - C6
+			{ name: "Guitar",   clef: 3, min: 40, max: 77, levelShift: -12 }  // E2 - E5
+		];
+	}
+
+	function applyVoice(index){
+		var v = voiceList()[index];
+		resetTrainingLevel();
+		scoreType.currentIndex = v.clef;
+		minNote.text = "" + v.min;
+		maxNote.text = "" + v.max;
+	}
+
 	function getFloatFromInput(input)
 	{
 		var value = input.text;
@@ -139,6 +127,7 @@ MuseScore {
 	Settings {
 		id: settings
 		category: "siteReadingTrainer"
+		property alias voice: voice.currentIndex
 		property alias scoreType: scoreType.currentIndex
 		property alias bpmValue: bpmValue.text
 		property alias numMeasures: numMeasures.text
@@ -589,6 +578,12 @@ MuseScore {
 			// maxNote.text = "" + D4;
 			// minNote.text = "" + C4;
 		} else console.log("Error: Invalid index in Training Level");
+
+		if(0 < index && index <= 16){
+			var shift = voiceList()[voice.currentIndex].levelShift;
+			minNote.text = "" + (parseInt(minNote.text) + shift);
+			maxNote.text = "" + (parseInt(maxNote.text) + shift);
+		}
 	}
 
 	// Config Info will be written instead of cmposer at the top of the score.
@@ -618,9 +613,9 @@ MuseScore {
 		var maxNoteInt = getIntFromInput(maxNote);
 		// console.log("onTextChanged:maxNoteInt: " + maxNoteInt);
 		var minNoteInt = getIntFromInput(minNote);
-		if(48 > minNoteInt) 
+		if(36 > minNoteInt) 
 		{
-			minNoteInt = 48;
+			minNoteInt = 36;
 			minNote.text = "" + minNoteInt;
 			// console.log("onTextChanged2:minNoteInt: " + minNoteInt);
 		}
@@ -740,12 +735,12 @@ MuseScore {
 		return xml;
 	}
 
-	// layout: 0 = piano (both clefs), 1 = treble clef, 2 = bass clef.
-	// The bass clef uses the selected note range one octave lower.
+	// layout: 0 = piano (both clefs), 1 = treble, 2 = bass, 3 = treble 8vb.
+	// Piano's lower staff uses the selected note range one octave lower.
 	function createMusicXml(title, layout, noteSet, measures, countIn, tempo){
 		var lower = noteSet.map(function(pitch){ return pitch - 12; });
-		var staves = (0 == layout) ? [noteSet, lower] : (1 == layout) ? [noteSet] : [lower];
-		var clefs  = (0 == layout) ? ["G", "F"]       : (1 == layout) ? ["G"]     : ["F"];
+		var staves = (0 == layout) ? [noteSet, lower] : [noteSet];
+		var clefs  = [["G", "F"], ["G"], ["F"], ["G"]][layout];
 
 		var xml = '<?xml version="1.0" encoding="UTF-8"?>\n<score-partwise version="4.0">\n';
 		xml += "<work><work-title>" + escapeXml(title) + "</work-title></work>\n";
@@ -764,7 +759,7 @@ MuseScore {
 				xml += "<time><beats>4</beats><beat-type>4</beat-type></time>";
 				xml += "<staves>" + staves.length + "</staves>";
 				for(var c = 0; c < clefs.length; c++){
-					xml += '<clef number="' + (c + 1) + '"><sign>' + clefs[c] + "</sign><line>" + ("G" == clefs[c] ? 2 : 4) + "</line></clef>";
+					xml += '<clef number="' + (c + 1) + '"><sign>' + clefs[c] + "</sign><line>" + ("G" == clefs[c] ? 2 : 4) + "</line>" + (3 == layout ? "<clef-octave-change>-1</clef-octave-change>" : "") + "</clef>";
 				}
 				xml += "</attributes>\n";
 				xml += '<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit>';
@@ -783,9 +778,9 @@ MuseScore {
 		return xml + "</part>\n</score-partwise>\n";
 	}
 
-	// first unused "Sight Reading <layout> <n>" in the MuseScore scores folder
-	function nextScoreName(folder, layout){
-		var base = "Sight Reading " + ["Piano", "Treble", "Bass"][layout] + " ";
+	// first unused "Sight Reading <voice> <n>" in the MuseScore scores folder
+	function nextScoreName(folder, voiceName){
+		var base = "Sight Reading " + voiceName + " ";
 		for(var n = 1; ; n++){
 			var used = [".musicxml", ".mscz"].some(function(ext){
 				scoreFile.source = folder + base + n + ext;
@@ -806,7 +801,7 @@ MuseScore {
 
 		var folder = scoreFile.homePath() + "/Documents/MuseScore4/Scores/";
 		var layout = scoreType.currentIndex;
-		var title = nextScoreName(folder, layout);
+		var title = nextScoreName(folder, voiceList()[voice.currentIndex].name);
 		var xml = createMusicXml(title, layout, noteSet, measures, countInCB.checked, tempo);
 
 		var path = folder + title + ".musicxml";
@@ -824,8 +819,12 @@ MuseScore {
 
 	GridLayout {
             id: 'mainLayout'
-            anchors.fill: parent
-            anchors.margins: 10
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: 8
+            rowSpacing: 2
+            columnSpacing: 8
             columns: 2
 			rows: 21
             focus: true
@@ -885,13 +884,6 @@ MuseScore {
                   text: qsTr("Version: " + version)
 				  Layout.columnSpan: 2
             }
-			Label {
-				text: qsTr("New score:")
-			}
-			ComboBox {
-				id: scoreType
-				model: ["Piano (both clefs)", "Treble clef", "Bass clef"]
-			}
             Label {
                   text: qsTr("BPM:")
             }
@@ -899,7 +891,8 @@ MuseScore {
                 id: bpmValue
                 placeholderText: '50'
                 validator: DoubleValidator { bottom: 1;/* top: 512;*/ decimals: 1; notation: DoubleValidator.StandardNotation; }
-                implicitHeight: 28
+                implicitHeight: 24
+                topPadding: 2; bottomPadding: 2
                 // onTextChanged: { 
 					// //canvas.requestPaint(); 
 				// }
@@ -921,7 +914,8 @@ MuseScore {
                 id: numMeasures
                 placeholderText: '16'
                 validator: DoubleValidator { bottom: 1;/* top: 512;*/ decimals: 1; notation: DoubleValidator.StandardNotation; }
-                implicitHeight: 28
+                implicitHeight: 24
+                topPadding: 2; bottomPadding: 2
                 // onTextChanged: { 
 					// //canvas.requestPaint(); 
 				// }
@@ -937,6 +931,7 @@ MuseScore {
             }
 			
 			CheckBox {
+				Layout.preferredHeight: 22; padding: 0
 				id: countInCB
 				text: "Add count in measure"
 				Layout.columnSpan: 2
@@ -953,6 +948,7 @@ MuseScore {
 				  Layout.columnSpan: 2
             }
 			CheckBox {
+				Layout.preferredHeight: 22; padding: 0
 				id: wholeNoteCB
 				text: "whole"
 				checked: true
@@ -978,6 +974,7 @@ MuseScore {
 			// }
 			
 			CheckBox {
+				Layout.preferredHeight: 22; padding: 0
 				id: halfNoteCB
 				text: "half"
 				checked: true
@@ -987,6 +984,7 @@ MuseScore {
 				}
 			}
 			CheckBox {
+				Layout.preferredHeight: 22; padding: 0
 				id: quarterNoteCB
 				text: "quarter"
 				checked: true
@@ -996,6 +994,7 @@ MuseScore {
 				}
 			}
 			CheckBox {
+				Layout.preferredHeight: 22; padding: 0
 				id: eightsNoteCB
 				text: "eights"
 				checked: true
@@ -1005,6 +1004,7 @@ MuseScore {
 				}
 			}
 			CheckBox {
+				Layout.preferredHeight: 22; padding: 0
 				id: sixteenthNoteCB
 				text: "sixteenth"
 				checked: true
@@ -1035,7 +1035,8 @@ MuseScore {
                 id: maxRestsInput
                 placeholderText: '1'
                 validator: DoubleValidator { bottom: 1;/* top: 512;*/ decimals: 1; notation: DoubleValidator.StandardNotation; }
-                implicitHeight: 28
+                implicitHeight: 24
+                topPadding: 2; bottomPadding: 2
                 //onTextChanged: { canvas.requestPaint(); }
 				onEditingFinished: {
 					// console.log("onEditingFinished, maxRestsInput");
@@ -1048,6 +1049,7 @@ MuseScore {
 				
             }
 			CheckBox {
+				Layout.preferredHeight: 22; padding: 0
 				id: wholeRestCB
 				text: "whole"
 				checked: true
@@ -1057,6 +1059,7 @@ MuseScore {
 				}
 			}
 			CheckBox {
+				Layout.preferredHeight: 22; padding: 0
 				id: halfRestCB
 				text: "half"
 				checked: true
@@ -1066,6 +1069,7 @@ MuseScore {
 				}
 			}
 			CheckBox {
+				Layout.preferredHeight: 22; padding: 0
 				id: quarterRestCB
 				text: "quarter"
 				checked: true
@@ -1075,6 +1079,7 @@ MuseScore {
 				}
 			}
 			CheckBox {
+				Layout.preferredHeight: 22; padding: 0
 				id: eightsRestCB
 				text: "eights"
 				checked: true
@@ -1084,6 +1089,7 @@ MuseScore {
 				}
 			}
 			CheckBox {
+				Layout.preferredHeight: 22; padding: 0
 				id: sixteenthRestCB
 				text: "sixteenth"
 				checked: true
@@ -1118,11 +1124,32 @@ MuseScore {
 				  Layout.columnSpan: 2
             }
 			Label {
-                  text: qsTr("(Note: min <= max!!, 47 < min < max < 89)")
+                  text: qsTr("(Note: min <= max!!, 35 < min < max < 89)")
 				  Layout.columnSpan: 2
             }
 
+			Label {
+				text: qsTr("Voice / Instrument:")
+			}
+			ComboBox {
+				Layout.preferredHeight: 24; topPadding: 0; bottomPadding: 0
+				id: voice
+				currentIndex: 4
+				model: ["Bass", "Tenor", "Alto", "Soprano", "Piano", "Clarinet", "Guitar"]
+				onActivated: applyVoice(currentIndex)
+			}
+			Label {
+				text: qsTr("Clef:")
+			}
+			ComboBox {
+				Layout.preferredHeight: 24; topPadding: 0; bottomPadding: 0
+				id: scoreType
+				implicitWidth: 180
+				model: ["Piano (both clefs)", "Treble", "Bass", "Treble 8vb"]
+			}
+
 			CheckBox {
+				Layout.preferredHeight: 22; padding: 0
 				id: onlyCmajCB
 				text: "Only Cmaj"
 				Layout.columnSpan: 2
@@ -1140,8 +1167,9 @@ MuseScore {
             TextField {
 				id: maxNote
 				placeholderText: '72'
-				validator: IntValidator { bottom: 49; top: 88;}
-				implicitHeight: 28
+				validator: IntValidator { bottom: 37; top: 88;}
+				implicitHeight: 24
+                topPadding: 2; bottomPadding: 2
 				//                  onTextChanged: { canvas.requestPaint(); }
 				// onTextChanged: { 
 					// console.log("onTextChanged: maxNote");
@@ -1164,8 +1192,9 @@ MuseScore {
             TextField {
 				id: minNote
 				placeholderText: '48'
-				validator: IntValidator { bottom: 48; top: 87;}
-				implicitHeight: 28
+				validator: IntValidator { bottom: 36; top: 87;}
+				implicitHeight: 24
+                topPadding: 2; bottomPadding: 2
 				// onTextChanged: { 
 					// console.log("onTextChanged: minNote");
 					// resetTrainingLevel();
@@ -1188,6 +1217,7 @@ MuseScore {
             }
 			
 			ComboBox {
+				Layout.preferredHeight: 24; topPadding: 0; bottomPadding: 0
 				id: trainingLevel
 				Layout.columnSpan: 2
 				currentIndex: 0
@@ -1231,12 +1261,14 @@ MuseScore {
             // }
 			Label {
 				id: statusLabel
+				visible: text != ""
 				Layout.columnSpan: 2
 				Layout.maximumWidth: 380
 				wrapMode: Text.WordWrap
 				color: "red"
 			}
             Button {
+            	Layout.preferredHeight: 26; topPadding: 2; bottomPadding: 2
                   id: applyButton
                   //Layout.columnSpan: 2
                   text: qsTranslate("PrefsDialogBase", "Create Training Sheet")
@@ -1245,6 +1277,7 @@ MuseScore {
                   }
             }
             Button {
+            	Layout.preferredHeight: 26; topPadding: 2; bottomPadding: 2
                   id: cancelButton
                   //Layout.columnSpan: 2
                   text: qsTranslate("PrefsDialogBase", "Exit")
