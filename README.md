@@ -12,7 +12,7 @@ MuseScore Studio 4. It has been tested with 4.7.8 on macOS. MuseScore 3 is not s
 
 ## Installation
 
-1. Download `sight_reading_trainer.qml` from this repository.
+1. Download `sight_reading_trainer.qml` from the [latest release](https://github.com/tomharrisonjr/sight-reading-trainer-2/releases/latest).
 2. Copy it into your MuseScore plugins folder:
 
    | System | Folder |

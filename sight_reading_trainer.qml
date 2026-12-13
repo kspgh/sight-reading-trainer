@@ -3,7 +3,7 @@
 //  
 //  Allows to create random notes to train sight reading.
 //  Find it at: https://musescore.org/en/project/sight-reading-trainer and 
-//  GitHub: https://github.com/kspgh/sight-reading-trainer
+//  GitHub: https://github.com/tomharrisonjr/sight-reading-trainer-2
 //  
 //
 //  Version: 2.0.0
