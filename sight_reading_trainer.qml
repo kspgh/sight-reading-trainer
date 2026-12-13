@@ -3,8 +3,15 @@
 //  
 //  Allows to create random notes to train sight reading.
 //  Find it at: https://musescore.org/en/project/sight-reading-trainer and 
-//  GitHub: https://github.com/kspgh/sight-reading-trainer
+//  GitHub: https://github.com/tomharrisonjr/sight-reading-trainer-2
 //  
+//
+//  Version: 2.0.0
+//  - works with MuseScore 4; each sheet is created as a new score
+//  - voice and instrument range presets
+//  - musical structure: rhythm patterns, question/answer phrases, chord progressions
+//  - five difficulty levels replace the training levels
+//  - showing the settings on the score is optional
 //
 //  Version: 1.0.6
 //	- Corrected the title of the training score from "Site Reading Trainer" to "Sight Reading Trainer"
@@ -42,113 +49,66 @@
 //
 //  Copyright (C) 2022 Karsten Spriestersbach
 //                Thanks to jeetee for support with tempo changes
+//  Copyright (C) 2026 Tom Harrison (version 2.0.0)
+//                Thanks to Mitch Curtis for the first MuseScore 4 fixes
 //=============================================================================
-import QtQuick 2.2
-import QtQuick.Controls 2.1 //was QtQuick.Controls 1.1 in first version, 2.1 supports onPressed - event.
-import QtQuick.Controls.Styles 1.3
-import QtQuick.Layouts 1.1
-import QtQuick.Window 2.2
-import Qt.labs.settings 1.0
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import QtQuick.Window
 
-import MuseScore 3.0
+import MuseScore
+import FileIO 3.0
 
 MuseScore {
+	title: "Sight Reading Trainer"
 	menuPath: "Plugins.SightReadingTrainer"
-	version: "1.0.6"
+	version: "2.0.0"
 	description: qsTr("Creates random notes and rests to train sight reading")
 	pluginType: "dialog"
 	requiresScore: false
 	id: 'pluginId'
 
 	width: 400
-	height: 900
+	height: 684
 
-	function addRandomNote(noteSet, cursor) { 
-
-		var idx = Math.floor(Math.random() * noteSet.length);
-		// console.log("add random Note, idx: " + idx);
-		// console.log("add random Note: " + noteSet[idx]);
-		cursor.addNote(noteSet[idx]);
-		//cursor.next(); do not add a next call here! it will add rests.
-	}
-
-	function createNoteSet(minNoteInt, maxNoteInt){
-				   //C	D   E   F   G   A   B
-		var cdur = [ 0, 2,  4,  5,  7,  9, 11 ];
-		var octave = -1;
-		var cMajAll = new Array();
-		for(var k=0; k < (88-48); k++){
-			if(0 == (k % 7)){
-				octave++;
-			}
-			cMajAll[k] = cdur[(k % 7)] + 48 + (octave * 12);
-			//console.log("octave: " + octave);
-		}
-		console.log("cMajAll length: " + cMajAll.length);
-		console.log("cMajAll: " + cMajAll);
-		
-		var noteSet = new Array();
-		var start = 0;
-		var stop = 0;
-		for(var l = 0; l< cMajAll.length; l++){
-			if((0 == start) && (minNoteInt <= cMajAll[l])){
-				start = l;
-			}
-			if((0 == stop) && (maxNoteInt <= cMajAll[l])){
-				stop = l;
+function createNoteSet(minNoteInt, maxNoteInt){
+		var cMajor = [0, 2, 4, 5, 7, 9, 11];
+		var noteSet = [];
+		for(var pitch = minNoteInt; pitch < maxNoteInt; pitch++){
+			if(!onlyCmajCB.checked || cMajor.indexOf(pitch % 12) >= 0){
+				noteSet.push(pitch);
 			}
 		}
-		// console.log("start: " + start);
-		// console.log("stop: " + stop);
-		
-		if(onlyCmajCB.checked){
-			console.log("only Cmaj");
-			for(var i = 0; i < (stop - start); i++){
-				noteSet[i] = cMajAll[i + start];
-			}
-			
-		}else{
-			console.log("all notes");
-			for(var j = 0; j< (maxNoteInt - minNoteInt); j++){
-				noteSet[j] = j + minNoteInt;
-			}
-		}
-		console.log("noteSet: " + noteSet);
 		return noteSet;
 	}
 
-     
-	function findExistingTempoElement(segment)
-	{ //look in reverse order, there might be multiple TEMPO_TEXTs attached
-		// in that case MuseScore uses the last one in the list
-		for (var i = segment.annotations.length; i-- > 0; ) {
-			  if (segment.annotations[i].type === Element.TEMPO_TEXT) {
-					return (segment.annotations[i]);
-			  }
-		}
-		return undefined; //invalid - no tempo text found
+	// Ranges are sounding pitches; max is one above the highest note.
+	// clef is an index into the clef list. levelShift moves the home C of the
+	// difficulty levels (C4) into the voice's range.
+	function voiceList(){
+		return [
+			{ name: "Bass",     clef: 2, min: 40, max: 65, levelShift: -12 }, // E2 - E4
+			{ name: "Tenor",    clef: 3, min: 48, max: 70, levelShift: -12 }, // C3 - A4
+			{ name: "Alto",     clef: 1, min: 55, max: 77, levelShift: 0 },   // G3 - E5
+			{ name: "Soprano",  clef: 1, min: 60, max: 82, levelShift: 0 },   // C4 - A5
+			{ name: "Piano",    clef: 0, min: 60, max: 80, levelShift: 0 },   // C4 - G5
+			{ name: "Clarinet", clef: 1, min: 52, max: 85, levelShift: 0 },   // E3 - C6
+			{ name: "Guitar",   clef: 3, min: 40, max: 77, levelShift: -12 }  // E2 - E5
+		];
 	}
-	  
-	function setTempo(cursor, tempo){
-		
-		var tempoElement = findExistingTempoElement(cursor.segment);
-		if(undefined == tempoElement){
-			console.log("no tempo Element found");
-			tempoElement = newElement(Element.TEMPO_TEXT);
-			tempoElement.text = /*beatBaseItem.sym +*/'<sym>metNoteQuarterUp</sym>' + ' = ' + tempo;
-			tempoElement.visible = true; //visible;
-			
-			cursor.add(tempoElement); //first add tempoElement then change the actual tempo!!
-			console.log("tempo: " + tempo);
-			tempoElement.tempo = tempo / 60; //set the "Musescore" Tempo
-			//tempoElement.followText = true;//valid in earlier Musescore versions
-			tempoElement.tempoFollowText = true;//valid since 3.6, maybe even a little earlier.
+
+	function applyVoice(index){
+		var v = voiceList()[index];
+		scoreType.currentIndex = v.clef;
+		if(0 < trainingLevel.currentIndex){
+			applyLevelRange();
 		}else{
-			console.log("Error: found tempo Element: " + tempoElement);
+			minNote.text = "" + v.min;
+			maxNote.text = "" + v.max;
 		}
-		return;
 	}
-	  
+
 	function getFloatFromInput(input)
 	{
 		var value = input.text;
@@ -172,12 +132,20 @@ MuseScore {
 		return getFloatFromInput(input);// / 60;
 	}
 	
+	FileIO {
+		id: scoreFile
+		onError: function(msg){ console.log(msg) }
+	}
+
 	Settings {
 		id: settings
 		category: "siteReadingTrainer"
+		property alias voice: voice.currentIndex
+		property alias scoreType: scoreType.currentIndex
 		property alias bpmValue: bpmValue.text
 		property alias numMeasures: numMeasures.text
 		property alias countInCB: countInCB.checked
+		property alias showSettingsCB: showSettingsCB.checked
 		property alias wholeNoteCB: wholeNoteCB.checked
 		property alias halfNoteCB: halfNoteCB.checked
 		property alias quarterNoteCB: quarterNoteCB.checked
@@ -192,8 +160,7 @@ MuseScore {
 		property alias onlyCmajCB: onlyCmajCB.checked
 		property alias maxNote: maxNote.text
 		property alias minNote: minNote.text
-		property alias trainingLevel: trainingLevel.currentIndex
-		property alias trainingLevelLabel: trainingLevelLabel.text
+		property alias difficulty: trainingLevel.currentIndex
 
 	}
 
@@ -201,7 +168,7 @@ MuseScore {
     onRun: {
 		if ((mscoreMajorVersion == 3) && (mscoreMinorVersion == 0) && (mscoreUpdateVersion < 5)) {
 			console.log(qsTr("Unsupported MuseScore version.\nTempoChanges needs v3.0.5 or above.\n"));
-            pluginId.parent.Window.window.close();
+            quit();
             return;
 		}
 	}
@@ -229,406 +196,85 @@ MuseScore {
 	
 	function resetTrainingLevel(){
 		if(0 != trainingLevel.currentIndex){
-			trainingLevelLabel.text = "Training Level: Last level: " + (trainingLevel.currentIndex + 1);
+			trainingLevelLabel.text = "Difficulty (was " + levelList()[trainingLevel.currentIndex - 1].name + "):";
 		}
 		trainingLevel.currentIndex = 0;
 	}
 
-	
+	// Difficulty levels, easiest first. low and high are semitones from the
+	// voice's home C (null = the voice's whole range). intervals and passing are
+	// weights like intervalWeights; questions are chord progressions (see planChords).
+	// bass is the length of the piano left hand's held notes; without it the left
+	// hand gets a melody of its own.
+	// Note and rest values are listed by length in 16ths: 16 = whole ... 1 = 16th.
+	function levelList(){
+		return [
+			{ name: "Beginner", bass: 16, bpm: 50, measures: 8, notes: [16, 8, 4], rests: [],
+			  low: 0, high: 7,
+			  intervals: [15, 70, 15, 0, 0, 0, 0, 0, 0], passing: [10, 85, 5, 0, 0, 0, 0, 0, 0],
+			  questions: [[0, 0, 0, 4], [0, 4, 0, 4]] },
+			{ name: "Easy", bass: 16, bpm: 60, measures: 8, notes: [16, 8, 4], rests: [4],
+			  low: 0, high: 12,
+			  intervals: [10, 55, 30, 5, 0, 0, 0, 0, 0], passing: [8, 80, 12, 0, 0, 0, 0, 0, 0],
+			  questions: [[0, 3, 0, 4], [0, 0, 3, 4]] },
+			{ name: "Intermediate", bass: 8, bpm: 66, measures: 16, notes: [16, 8, 4, 2], rests: [8, 4],
+			  low: -5, high: 16,
+			  intervals: [10, 40, 25, 14, 9, 2, 0, 0, 0], passing: passingWeights,
+			  questions: [[0, 3, 0, 4], [0, 5, 3, 4], [0, 4, 5, 3]] },
+			{ name: "Advanced", bpm: 72, measures: 16, notes: [16, 8, 4, 2], rests: [8, 4, 2],
+			  low: null, high: null,
+			  intervals: intervalWeights, passing: passingWeights,
+			  questions: allQuestions },
+			{ name: "Expert", bpm: 80, measures: 16, notes: [8, 4, 2, 1], rests: [4, 2, 1],
+			  low: null, high: null,
+			  intervals: [6, 32, 22, 15, 13, 5, 3, 3, 1], passing: passingWeights,
+			  questions: allQuestions }
+		];
+	}
+
+	// The chosen level, or the widest choice of intervals and chords for "Custom".
+	function levelStyle(){
+		if(0 < trainingLevel.currentIndex) return levelList()[trainingLevel.currentIndex - 1];
+		return { intervals: intervalWeights, passing: passingWeights, questions: allQuestions };
+	}
+
+	// Set the note range of the chosen level for the chosen voice.
+	function applyLevelRange(){
+		var level = levelList()[trainingLevel.currentIndex - 1];
+		var v = voiceList()[voice.currentIndex];
+		var home = 60 + v.levelShift;
+		minNote.text = "" + (null === level.low ? v.min : Math.max(v.min, home + level.low));
+		maxNote.text = "" + (null === level.high ? v.max : Math.min(v.max, home + level.high + 1));
+	}
+
 	function setTrainingLevel(index){
-		console.log("setTrainingLevel: " + index);
-		var C4 = 60;
-		var D4 = 62;
-		var E4 = 64;
-		var F4 = 65;
-		var G4 = 67;
-		var A4 = 69;
-		var B4 = 71;
-		var octave = 12;
-		
-		if(0 == index){
-			
-		} else if(1 == index){
-			bpmValue.text = "50";
-			numMeasures.text = "16";
-			countInCB.checked = true;
-			wholeNoteCB.checked = true;
-			halfNoteCB.checked = true;
-			quarterNoteCB.checked = false;
-			eightsNoteCB.checked = false;
-			sixteenthNoteCB.checked = false;
-			maxRestsInput.text = "1";
-			wholeRestCB.checked = false;
-			halfRestCB.checked = false;
-			quarterRestCB.checked = false;
-			eightsRestCB.checked = false;
-			sixteenthRestCB.checked = false;
-			onlyCmajCB.checked = true;
-			maxNote.text = ""+D4;
-			minNote.text = ""+C4;
-
-		} else if(2 == index){
-			bpmValue.text = "50";
-			numMeasures.text = "16";
-			countInCB.checked = true;
-			wholeNoteCB.checked = true;
-			halfNoteCB.checked = true;
-			quarterNoteCB.checked = false;
-			eightsNoteCB.checked = false;
-			sixteenthNoteCB.checked = false;
-			maxRestsInput.text = "1";
-			wholeRestCB.checked = false;
-			halfRestCB.checked = false;
-			quarterRestCB.checked = false;
-			eightsRestCB.checked = false;
-			sixteenthRestCB.checked = false;
-			onlyCmajCB.checked = true;
-			maxNote.text = ""+E4;
-			minNote.text = ""+C4;
-
-		} else if(3 == index){
-			bpmValue.text = "50";
-			numMeasures.text = "16";
-			countInCB.checked = true;
-			wholeNoteCB.checked = true;
-			halfNoteCB.checked = true;
-			quarterNoteCB.checked = false;
-			eightsNoteCB.checked = false;
-			sixteenthNoteCB.checked = false;
-			maxRestsInput.text = "1";
-			wholeRestCB.checked = false;
-			halfRestCB.checked = false;
-			quarterRestCB.checked = false;
-			eightsRestCB.checked = false;
-			sixteenthRestCB.checked = false;
-			onlyCmajCB.checked = true;
-			maxNote.text = ""+F4;
-			minNote.text = ""+C4;
-
-		} else if(4 == index){
-			bpmValue.text = "50";
-			numMeasures.text = "16";
-			countInCB.checked = true;
-			wholeNoteCB.checked = true;
-			halfNoteCB.checked = true;
-			quarterNoteCB.checked = false;
-			eightsNoteCB.checked = false;
-			sixteenthNoteCB.checked = false;
-			maxRestsInput.text = "1";
-			wholeRestCB.checked = false;
-			halfRestCB.checked = false;
-			quarterRestCB.checked = false;
-			eightsRestCB.checked = false;
-			sixteenthRestCB.checked = false;
-			onlyCmajCB.checked = true;
-			maxNote.text = ""+G4;
-			minNote.text = ""+C4;
-
-		} else if(5 == index){
-			bpmValue.text = "50";
-			numMeasures.text = "16";
-			countInCB.checked = true;
-			wholeNoteCB.checked = true;
-			halfNoteCB.checked = true;
-			quarterNoteCB.checked = false;
-			eightsNoteCB.checked = false;
-			sixteenthNoteCB.checked = false;
-			maxRestsInput.text = "1";
-			wholeRestCB.checked = false;
-			halfRestCB.checked = false;
-			quarterRestCB.checked = false;
-			eightsRestCB.checked = false;
-			sixteenthRestCB.checked = false;
-			onlyCmajCB.checked = true;
-			maxNote.text = ""+A4;
-			minNote.text = ""+C4;
-
-		} else if(6 == index){
-			bpmValue.text = "50";
-			numMeasures.text = "16";
-			countInCB.checked = true;
-			wholeNoteCB.checked = true;
-			halfNoteCB.checked = true;
-			quarterNoteCB.checked = false;
-			eightsNoteCB.checked = false;
-			sixteenthNoteCB.checked = false;
-			maxRestsInput.text = "1";
-			wholeRestCB.checked = false;
-			halfRestCB.checked = false;
-			quarterRestCB.checked = false;
-			eightsRestCB.checked = false;
-			sixteenthRestCB.checked = false;
-			onlyCmajCB.checked = true;
-			maxNote.text = ""+B4;
-			minNote.text = ""+C4;
-
-		} else if(7 == index){
-			bpmValue.text = "50";
-			numMeasures.text = "16";
-			countInCB.checked = true;
-			wholeNoteCB.checked = true;
-			halfNoteCB.checked = true;
-			quarterNoteCB.checked = false;
-			eightsNoteCB.checked = false;
-			sixteenthNoteCB.checked = false;
-			maxRestsInput.text = "1";
-			wholeRestCB.checked = false;
-			halfRestCB.checked = false;
-			quarterRestCB.checked = false;
-			eightsRestCB.checked = false;
-			sixteenthRestCB.checked = false;
-			onlyCmajCB.checked = true;
-			maxNote.text = ""+(C4 + octave);
-			minNote.text = ""+C4;
-
-		} else if(8 == index){
-			bpmValue.text = "50";
-			numMeasures.text = "16";
-			countInCB.checked = true;
-			wholeNoteCB.checked = true;
-			halfNoteCB.checked = true;
-			quarterNoteCB.checked = false;
-			eightsNoteCB.checked = false;
-			sixteenthNoteCB.checked = false;
-			maxRestsInput.text = "1";
-			wholeRestCB.checked = false;
-			halfRestCB.checked = false;
-			quarterRestCB.checked = false;
-			eightsRestCB.checked = false;
-			sixteenthRestCB.checked = false;
-			onlyCmajCB.checked = true;
-			maxNote.text = "" + (D4 + octave);
-			minNote.text = "" + C4;
-
-		} else if(9 == index){
-			bpmValue.text = "50";
-			numMeasures.text = "16";
-			countInCB.checked = true;
-			wholeNoteCB.checked = true;
-			halfNoteCB.checked = true;
-			quarterNoteCB.checked = false;
-			eightsNoteCB.checked = false;
-			sixteenthNoteCB.checked = false;
-			maxRestsInput.text = "1";
-			wholeRestCB.checked = false;
-			halfRestCB.checked = false;
-			quarterRestCB.checked = false;
-			eightsRestCB.checked = false;
-			sixteenthRestCB.checked = false;
-			onlyCmajCB.checked = true;
-			maxNote.text = "" + (E4 + octave);
-			minNote.text = "" + C4;
-
-		} else if(10 == index){
-			bpmValue.text = "50";
-			numMeasures.text = "16";
-			countInCB.checked = true;
-			wholeNoteCB.checked = true;
-			halfNoteCB.checked = true;
-			quarterNoteCB.checked = false;
-			eightsNoteCB.checked = false;
-			sixteenthNoteCB.checked = false;
-			maxRestsInput.text = "1";
-			wholeRestCB.checked = false;
-			halfRestCB.checked = false;
-			quarterRestCB.checked = false;
-			eightsRestCB.checked = false;
-			sixteenthRestCB.checked = false;
-			onlyCmajCB.checked = true;
-			maxNote.text = "" + (F4 + octave);
-			minNote.text = "" + C4;
-
-		} else if(11 == index){
-			bpmValue.text = "50";
-			numMeasures.text = "16";
-			countInCB.checked = true;
-			wholeNoteCB.checked = true;
-			halfNoteCB.checked = true;
-			quarterNoteCB.checked = false;
-			eightsNoteCB.checked = false;
-			sixteenthNoteCB.checked = false;
-			maxRestsInput.text = "1";
-			wholeRestCB.checked = false;
-			halfRestCB.checked = false;
-			quarterRestCB.checked = false;
-			eightsRestCB.checked = false;
-			sixteenthRestCB.checked = false;
-			onlyCmajCB.checked = true;
-			maxNote.text = "" + (G4 + octave);
-			minNote.text = "" + C4;
-
-		} else if(12 == index){
-			bpmValue.text = "50";
-			numMeasures.text = "16";
-			countInCB.checked = true;
-			wholeNoteCB.checked = true;
-			halfNoteCB.checked = true;
-			quarterNoteCB.checked = false;
-			eightsNoteCB.checked = false;
-			sixteenthNoteCB.checked = false;
-			maxRestsInput.text = "1";
-			wholeRestCB.checked = false;
-			halfRestCB.checked = false;
-			quarterRestCB.checked = false;
-			eightsRestCB.checked = false;
-			sixteenthRestCB.checked = false;
-			onlyCmajCB.checked = true;
-			maxNote.text = "" + (A4 + octave);
-			minNote.text = "" + C4;
-
-		} else if(13 == index){
-			bpmValue.text = "50";
-			numMeasures.text = "16";
-			countInCB.checked = true;
-			wholeNoteCB.checked = true;
-			halfNoteCB.checked = true;
-			quarterNoteCB.checked = false;
-			eightsNoteCB.checked = false;
-			sixteenthNoteCB.checked = false;
-			maxRestsInput.text = "1";
-			wholeRestCB.checked = false;
-			halfRestCB.checked = false;
-			quarterRestCB.checked = false;
-			eightsRestCB.checked = false;
-			sixteenthRestCB.checked = false;
-			onlyCmajCB.checked = true;
-			maxNote.text = "" + (C4 + octave + octave);
-			minNote.text = "" + C4;
-		} else if(14 == index){
-			//rest training...
-			bpmValue.text = "50";
-			numMeasures.text = "16";
-			countInCB.checked = true;
-			wholeNoteCB.checked = false;
-			halfNoteCB.checked = false;
-			quarterNoteCB.checked = true;
-			eightsNoteCB.checked = false;
-			sixteenthNoteCB.checked = false;
-			maxRestsInput.text = "2";
-			wholeRestCB.checked = false;
-			halfRestCB.checked = false;
-			quarterRestCB.checked = true;
-			eightsRestCB.checked = false;
-			sixteenthRestCB.checked = false;
-			onlyCmajCB.checked = true;
-			maxNote.text = "" + D4;
-			minNote.text = "" + C4;
-		} else if(15 == index){
-			//rest training...
-			bpmValue.text = "50";
-			numMeasures.text = "16";
-			countInCB.checked = true;
-			wholeNoteCB.checked = false;
-			halfNoteCB.checked = true;
-			quarterNoteCB.checked = true;
-			eightsNoteCB.checked = false;
-			sixteenthNoteCB.checked = false;
-			maxRestsInput.text = "1";
-			wholeRestCB.checked = false;
-			halfRestCB.checked = true;
-			quarterRestCB.checked = true;
-			eightsRestCB.checked = false;
-			sixteenthRestCB.checked = false;
-			onlyCmajCB.checked = true;
-			maxNote.text = "" + D4;
-			minNote.text = "" + C4;
-		} else if(16 == index){
-			//rest training...
-			bpmValue.text = "50";
-			numMeasures.text = "16";
-			countInCB.checked = true;
-			wholeNoteCB.checked = false;
-			halfNoteCB.checked = true;
-			quarterNoteCB.checked = true;
-			eightsNoteCB.checked = true;
-			sixteenthNoteCB.checked = false;
-			maxRestsInput.text = "1";
-			wholeRestCB.checked = false;
-			halfRestCB.checked = true;
-			quarterRestCB.checked = true;
-			eightsRestCB.checked = true;
-			sixteenthRestCB.checked = false;
-			onlyCmajCB.checked = true;
-			maxNote.text = "" + D4;
-			minNote.text = "" + C4;
-		} else if(17 == index){
-			// bpmValue.text = "50";
-			// numMeasures.text = "16";
-			// countInCB.checked = true;
-			// wholeNoteCB.checked = false;
-			// halfNoteCB.checked = false;
-			// quarterNoteCB.checked = true;
-			// eightsNoteCB.checked = false;
-			// sixteenthNoteCB.checked = false;
-			// maxRestsInput.text = "1";
-			// wholeRestCB.checked = false;
-			// halfRestCB.checked = false;
-			// quarterRestCB.checked = true;
-			// eightsRestCB.checked = false;
-			// sixteenthRestCB.checked = false;
-			// onlyCmajCB.checked = true;
-			// maxNote.text = "" + D4;
-			// minNote.text = "" + C4;
-		} else if(18 == index){
-			// bpmValue.text = "50";
-			// numMeasures.text = "16";
-			// countInCB.checked = true;
-			// wholeNoteCB.checked = false;
-			// halfNoteCB.checked = true;
-			// quarterNoteCB.checked = false;
-			// eightsNoteCB.checked = false;
-			// sixteenthNoteCB.checked = false;
-			// maxRestsInput.text = "1";
-			// wholeRestCB.checked = false;
-			// halfRestCB.checked = false;
-			// quarterRestCB.checked = false;
-			// eightsRestCB.checked = false;
-			// sixteenthRestCB.checked = false;
-			// onlyCmajCB.checked = true;
-			// maxNote.text = "" + D4;
-			// minNote.text = "" + C4;
-		} else if(19 == index){
-			// bpmValue.text = "50";
-			// numMeasures.text = "16";
-			// countInCB.checked = true;
-			// wholeNoteCB.checked = false;
-			// halfNoteCB.checked = true;
-			// quarterNoteCB.checked = true;
-			// eightsNoteCB.checked = true;
-			// sixteenthNoteCB.checked = false;
-			// maxRestsInput.text = "1";
-			// wholeRestCB.checked = false;
-			// halfRestCB.checked = false;
-			// quarterRestCB.checked = false;
-			// eightsRestCB.checked = false;
-			// sixteenthRestCB.checked = false;
-			// onlyCmajCB.checked = true;
-			// maxNote.text = "" + D4;
-			// minNote.text = "" + C4;
-		} else if(20 == index){
-			// bpmValue.text = "50";
-			// numMeasures.text = "16";
-			// countInCB.checked = true;
-			// wholeNoteCB.checked = false;
-			// halfNoteCB.checked = true;
-			// quarterNoteCB.checked = true;
-			// eightsNoteCB.checked = true;
-			// sixteenthNoteCB.checked = false;
-			// maxRestsInput.text = "1";
-			// wholeRestCB.checked = false;
-			// halfRestCB.checked = false;
-			// quarterRestCB.checked = false;
-			// eightsRestCB.checked = false;
-			// sixteenthRestCB.checked = false;
-			// onlyCmajCB.checked = true;
-			// maxNote.text = "" + D4;
-			// minNote.text = "" + C4;
-		} else console.log("Error: Invalid index in Training Level");
+		trainingLevelLabel.text = "Difficulty:";
+		if(0 == index) return;
+		var level = levelList()[index - 1];
+		var note = function(len){ return 0 <= level.notes.indexOf(len); };
+		var rest = function(len){ return 0 <= level.rests.indexOf(len); };
+		bpmValue.text = "" + level.bpm;
+		numMeasures.text = "" + level.measures;
+		countInCB.checked = true;
+		wholeNoteCB.checked = note(16);
+		halfNoteCB.checked = note(8);
+		quarterNoteCB.checked = note(4);
+		eightsNoteCB.checked = note(2);
+		sixteenthNoteCB.checked = note(1);
+		maxRestsInput.text = "1";
+		wholeRestCB.checked = rest(16);
+		halfRestCB.checked = rest(8);
+		quarterRestCB.checked = rest(4);
+		eightsRestCB.checked = rest(2);
+		sixteenthRestCB.checked = rest(1);
+		onlyCmajCB.checked = true;
+		applyLevelRange();
 	}
 
 	// Config Info will be written instead of cmposer at the top of the score.
 	function createConfigInfo(){
-		var str = "bpm: " + bpmValue.text;
+		var str = "level: " + trainingLevel.currentText;
+		str += "\n bpm: " + bpmValue.text;
 		str += "\n measures: " + numMeasures.text; 
 		str += "\n countIn: " + countInCB.checked;
 		str += "\n WholeNote: " + wholeNoteCB.checked;
@@ -653,9 +299,9 @@ MuseScore {
 		var maxNoteInt = getIntFromInput(maxNote);
 		// console.log("onTextChanged:maxNoteInt: " + maxNoteInt);
 		var minNoteInt = getIntFromInput(minNote);
-		if(48 > minNoteInt) 
+		if(36 > minNoteInt) 
 		{
-			minNoteInt = 48;
+			minNoteInt = 36;
 			minNote.text = "" + minNoteInt;
 			// console.log("onTextChanged2:minNoteInt: " + minNoteInt);
 		}
@@ -672,228 +318,415 @@ MuseScore {
 		minNote.text = "" + minNoteInt;
 	}
 	
-	function applySiteReadingTrainer(){
-		var tempo		= 50; // bpm
-		var measures    = 4;  //in 4/4 default time signature, 1 measure to count in
-		var numerator   = 4;  //const!
-		var denominator = 4;  //const!
-		var countIn		= true;
-		// --- end config ---
-		
-		var strCountIn = "yes";
+	// MuseScore 4 cannot open a score made with newScore(), so we write a
+	// MusicXML file and open that. Durations are counted in 16th notes.
+	// How often each melodic interval should occur, relative to the others.
+	// Index 0 is a repeated note, 1 a 2nd, 2 a 3rd ... 7 an octave, 8 anything wider.
+	property var intervalWeights: [10, 40, 22, 12, 9, 3, 2, 1.5, 0.5]
 
-        if (countInCB.checked){
-			countIn = true;
+	// The same, for notes between the chord notes: nearly always a step.
+	property var passingWeights: [6, 75, 12, 4, 2, 0.5, 0.3, 0.2, 0.1]
+
+	// position of a pitch on the staff (C sharp counts as C)
+	function staffStep(pitch){
+		var steps = [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6];
+		return Math.floor(pitch / 12) * 7 + steps[pitch % 12];
+	}
+
+	// Pick an interval size by weight, then one of the notes that far from the
+	// previous one. Only interval sizes that fit in the note range are considered.
+	function pickPitch(noteSet, previous, weights){
+		var chances = weights || levelStyle().intervals;
+		if(undefined === previous){
+			return noteSet[Math.floor(Math.random() * noteSet.length)];
+		}
+		var groups = {};
+		for(var i = 0; i < noteSet.length; i++){
+			var size = Math.min(Math.abs(staffStep(noteSet[i]) - staffStep(previous)), 8);
+			if(!groups[size]) groups[size] = [];
+			groups[size].push(noteSet[i]);
+		}
+		var sizes = Object.keys(groups);
+		var total = 0;
+		for(var j = 0; j < sizes.length; j++) total += chances[sizes[j]];
+		if(0 == total){
+			// only leaps the level does not use: take the smallest
+			sizes = [Math.min.apply(null, sizes.map(Number))];
+		}
+		var r = Math.random() * total;
+		var k = 0;
+		while(k < sizes.length - 1 && r >= chances[sizes[k]]){
+			r -= chances[sizes[k]];
+			k++;
+		}
+		var notes = groups[sizes[k]];
+		return notes[Math.floor(Math.random() * notes.length)];
+	}
+
+	// melody remembers the previous pitch of one staff across measures
+	function randomMeasure(noteSet, melody){
+		var durations = [
+			{ len: 16, note: wholeNoteCB.checked,     rest: wholeRestCB.checked },
+			{ len: 8,  note: halfNoteCB.checked,      rest: halfRestCB.checked },
+			{ len: 4,  note: quarterNoteCB.checked,   rest: quarterRestCB.checked },
+			{ len: 2,  note: eightsNoteCB.checked,    rest: eightsRestCB.checked },
+			{ len: 1,  note: sixteenthNoteCB.checked, rest: sixteenthRestCB.checked }
+		];
+		var maxRests = getFloatFromInput(maxRestsInput);
+		var remaining = 16;
+		var rests = 0;
+		var lastWasRest = false;
+		var events = [];
+		while(0 < remaining){
+			// no two rests in a row, and at most maxRests per measure
+			var restOk = !lastWasRest && rests < maxRests;
+			var choices = [];
+			for(var i = 0; i < durations.length; i++){
+				var d = durations[i];
+				if(d.len > remaining) continue;
+				if(d.note) choices.push({ len: d.len, rest: false });
+				if(d.rest && restOk) choices.push({ len: d.len, rest: true });
+			}
+			if(0 == choices.length){
+				// nothing selected fits: fill the rest of the measure with rests
+				for(var f = 16; f >= 1; f /= 2){
+					if(f <= remaining){
+						events.push({ len: f, rest: true });
+						remaining -= f;
+					}
+				}
+				break;
+			}
+			var event = choices[Math.floor(Math.random() * choices.length)];
+			if(!event.rest) event.pitch = melody.pitch = pickPitch(noteSet, melody.pitch);
+			else rests++;
+			lastWasRest = event.rest;
+			remaining -= event.len;
+			events.push(event);
+		}
+		return events;
+	}
+
+	// ---- Structured music (used when "Only Cmaj" is ticked) ----
+	// 4-bar phrases in question/answer pairs over a chord progression, with
+	// rhythms built from cells that line up with the beat.
+
+	property var allQuestions: [[0, 3, 0, 4], [0, 5, 3, 4], [0, 4, 5, 3], [0, 3, 1, 4]]
+
+	// Chords are scale degrees: 0 = C, 1 = Dm, 3 = F, 4 = G, 5 = Am.
+	// A question ends away from C; its answer repeats the first two bars
+	// and closes G - C.
+	function planChords(measures){
+		var questions = levelStyle().questions;
+		var chords = [];
+		var question;
+		for(var i = 0; i < measures; i++){
+			var bar = i % 4;
+			if(0 == i % 8) question = questions[Math.floor(Math.random() * questions.length)];
+			var answering = (i % 8) >= 4;
+			chords.push(answering ? [question[0], question[1], 4, 0][bar] : question[bar]);
+		}
+		// finish with a cadence
+		chords[measures - 1] = 0;
+		if(1 < measures) chords[measures - 2] = (chords[measures - 2] == 0) ? 4 : chords[measures - 2];
+		return chords;
+	}
+
+	// Rhythm patterns in 16ths; a negative number is a rest.
+	function rhythmCells(){
+		var whole = wholeNoteCB.checked, half = halfNoteCB.checked, quarter = quarterNoteCB.checked;
+		var eighth = eightsNoteCB.checked, sixteenth = sixteenthNoteCB.checked;
+		var cells = [
+			{ use: whole,                  weight: 1, parts: [16] },
+			{ use: wholeRestCB.checked,    weight: 0.3, parts: [-16] },
+			{ use: half,                   weight: 3, parts: [8] },
+			{ use: halfRestCB.checked,     weight: 0.5, parts: [-8] },
+			{ use: quarter && eighth,      weight: 2, parts: [6, 2] },
+			{ use: quarter,                weight: 5, parts: [4] },
+			{ use: quarterRestCB.checked,  weight: 1, parts: [-4] },
+			{ use: eighth,                 weight: 4, parts: [2, 2] },
+			{ use: eightsRestCB.checked && eighth,       weight: 0.5, parts: [-2, 2] },
+			{ use: sixteenth,              weight: 1, parts: [1, 1, 1, 1] },
+			{ use: eighth && sixteenth,    weight: 1, parts: [2, 1, 1] },
+			{ use: eighth && sixteenth,    weight: 1, parts: [1, 1, 2] },
+			{ use: sixteenthRestCB.checked && sixteenth, weight: 0.3, parts: [-1, 1, 1, 1] }
+		];
+		return cells.filter(function(cell){ return cell.use; });
+	}
+
+	function cellLength(cell){
+		return cell.parts.reduce(function(sum, part){ return sum + Math.abs(part); }, 0);
+	}
+
+	// Fill a bar from the start up to "until" (in 16ths).
+	function fillBar(until){
+		var cells = rhythmCells();
+		var maxRests = getFloatFromInput(maxRestsInput);
+		var events = [];
+		var pos = 0;
+		var rests = 0;
+		while(pos < until){
+			var lastWasRest = 0 < events.length && events[events.length - 1].rest;
+			var choices = cells.filter(function(cell){
+				var len = cellLength(cell);
+				// whole bar cells start the bar, half bar cells start on beat 1 or 3
+				if(pos + len > until || (16 == len && 0 != pos) || (8 == len && 0 != pos % 8)) return false;
+				var count = cell.parts.filter(function(part){ return part < 0; }).length;
+				if(0 < count && (rests + count > maxRests || (lastWasRest && cell.parts[0] < 0))) return false;
+				return true;
+			});
+			if(0 == choices.length){
+				// nothing selected fits: fill with a rest
+				var f = 16;
+				while(f > until - pos || 0 != pos % f) f /= 2;
+				events.push({ len: f, rest: true });
+				pos += f;
+				continue;
+			}
+			var total = choices.reduce(function(sum, cell){ return sum + cell.weight; }, 0);
+			var r = Math.random() * total;
+			var k = 0;
+			while(k < choices.length - 1 && r >= choices[k].weight){
+				r -= choices[k].weight;
+				k++;
+			}
+			choices[k].parts.forEach(function(part){
+				events.push({ len: Math.abs(part), rest: part < 0 });
+				if(part < 0) rests++;
+				pos += Math.abs(part);
+			});
+		}
+		return events;
+	}
+
+	// The last bar of a phrase settles on a long note where the settings allow.
+	function phraseEndRhythm(){
+		if(wholeNoteCB.checked && (!halfNoteCB.checked || Math.random() < 0.4)){
+			return [{ len: 16, rest: false }];
+		}
+		if(halfNoteCB.checked){
+			return fillBar(8).concat([{ len: 8, rest: false }]);
+		}
+		var events = fillBar(16);
+		for(var tries = 0; tries < 30 && events[events.length - 1].rest; tries++){
+			events = fillBar(16);
+		}
+		return events;
+	}
+
+	function chordNotes(noteSet, chord){
+		var scale = [0, 2, 4, 5, 7, 9, 11];
+		var tones = [scale[chord], scale[(chord + 2) % 7], scale[(chord + 4) % 7]];
+		return noteSet.filter(function(pitch){ return tones.indexOf(pitch % 12) >= 0; });
+	}
+
+	// The closing note: the nearest C, or for a question the nearest chord note other than C.
+	function cadenceNote(noteSet, chord, home, previous){
+		var notes = home ? noteSet.filter(function(pitch){ return 0 == pitch % 12; })
+		                 : chordNotes(noteSet, chord).filter(function(pitch){ return 0 != pitch % 12; });
+		if(0 == notes.length) notes = chordNotes(noteSet, chord);
+		if(0 == notes.length) notes = noteSet;
+		if(undefined === previous) return notes[0];
+		return notes.reduce(function(best, pitch){
+			return Math.abs(pitch - previous) < Math.abs(best - previous) ? pitch : best;
+		});
+	}
+
+	// Chord notes on beats 1 and 3, mostly steps in between.
+	function addPitches(rhythm, noteSet, chord, ending, melody){
+		var last = -1;
+		for(var i = 0; i < rhythm.length; i++){
+			if(!rhythm[i].rest) last = i;
+		}
+		var pos = 0;
+		return rhythm.map(function(part, i){
+			var event = { len: part.len, rest: part.rest };
+			var strong = 0 == pos % 8;
+			pos += part.len;
+			if(event.rest) return event;
+			if(ending && i == last){
+				event.pitch = cadenceNote(noteSet, chord, "home" == ending, melody.pitch);
+			}else{
+				var tones = chordNotes(noteSet, chord);
+				event.pitch = (strong && 0 < tones.length) ? pickPitch(tones, melody.pitch)
+				                                          : pickPitch(noteSet, melody.pitch, levelStyle().passing);
+			}
+			melody.pitch = event.pitch;
+			return event;
+		});
+	}
+
+	// All the bars for one staff.
+	function composeStaff(noteSet, chords){
+		var bars = [];
+		var rhythms = [];
+		var melody = {};
+		for(var i = 0; i < chords.length; i++){
+			var bar = i % 4;
+			var finalBar = i == chords.length - 1;
+			var answering = (i % 8) >= 4;
+			if(answering && bar < 2 && !finalBar){
+				// the answer starts the way its question did
+				rhythms.push(rhythms[i - 4]);
+				bars.push(bars[i - 4]);
+				for(var e = 0; e < bars[i].length; e++){
+					if(!bars[i][e].rest) melody.pitch = bars[i][e].pitch;
+				}
+				continue;
+			}
+			var ending = (finalBar || (answering && 3 == bar)) ? "home" : (3 == bar ? "open" : "");
+			var rhythm;
+			if(ending) rhythm = phraseEndRhythm();
+			else if(2 == bar && Math.random() < 0.5) rhythm = rhythms[i - 2];
+			else rhythm = fillBar(16);
+			rhythms.push(rhythm);
+			bars.push(addPitches(rhythm, noteSet, chords[i], ending, melody));
+		}
+		return bars;
+	}
+
+	// A simple left hand: the chord's root held for the bar, or with half notes
+	// the root then the fifth. The last bar is always one long note.
+	function heldStaff(noteSet, chords, len){
+		var scale = [0, 2, 4, 5, 7, 9, 11];
+		return chords.map(function(chord, i){
+			var tones = chordNotes(noteSet, chord);
+			if(0 == tones.length) tones = noteSet;
+			var find = function(degree){
+				return tones.filter(function(pitch){ return pitch % 12 == scale[degree % 7]; })[0];
+			};
+			var root = find(chord);
+			if(undefined === root) root = tones[0];
+			if(16 == len || i == chords.length - 1) return [{ len: 16, rest: false, pitch: root }];
+			var fifth = find(chord + 4);
+			return [{ len: 8, rest: false, pitch: root },
+			        { len: 8, rest: false, pitch: undefined === fifth ? root : fifth }];
+		});
+	}
+
+	function escapeXml(text){
+		return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+	}
+
+	function noteXml(event, staff){
+		var types = { 16: "whole", 8: "half", 6: "quarter", 4: "quarter", 2: "eighth", 1: "16th" };
+		var xml = "<note>";
+		if(event.rest){
+			xml += (16 == event.len) ? '<rest measure="yes"/>' : "<rest/>";
 		}else{
-			countIn = false;
+			var steps  = ["C","C","D","D","E","F","F","G","G","A","A","B"];
+			var alters = [ 0,  1,  0,  1,  0,  0,  1,  0,  1,  0,  1,  0 ];
+			var pc = event.pitch % 12;
+			xml += "<pitch><step>" + steps[pc] + "</step>";
+			if(alters[pc]) xml += "<alter>1</alter>";
+			xml += "<octave>" + (Math.floor(event.pitch / 12) - 1) + "</octave></pitch>";
 		}
-		tempo = getTempoFromInput(bpmValue);
-		measures = getFloatFromInput(numMeasures);
-		
-		if(!countIn) strCountIn = "no";
-		console.log("count In: " + countIn);
-		if(countIn){
-			measures++;
+		xml += "<duration>" + event.len + "</duration><voice>" + (staff * 4 - 3) + "</voice>";
+		xml += "<type>" + types[event.len] + "</type>" + (6 == event.len ? "<dot/>" : "") + "<staff>" + staff + "</staff></note>\n";
+		return xml;
+	}
+
+	// layout: 0 = piano (both clefs), 1 = treble, 2 = bass, 3 = treble 8vb.
+	// Piano's lower staff uses the selected note range one octave lower.
+	function createMusicXml(title, layout, noteSet, measures, countIn, tempo){
+		var lower = noteSet.map(function(pitch){ return pitch - 12; });
+		var staves = (0 == layout) ? [noteSet, lower] : [noteSet];
+		var clefs  = [["G", "F"], ["G"], ["F"], ["G"]][layout];
+
+		var xml = '<?xml version="1.0" encoding="UTF-8"?>\n<score-partwise version="4.0">\n';
+		xml += "<work><work-title>" + escapeXml(title) + "</work-title></work>\n";
+		if(showSettingsCB.checked){
+			xml += '<identification><creator type="composer">' + escapeXml(createConfigInfo()) + "</creator></identification>\n";
 		}
+		xml += '<part-list><score-part id="P1"><part-name>Piano</part-name>';
+		xml += '<score-instrument id="P1-I1"><instrument-name>Piano</instrument-name></score-instrument>';
+		xml += '<midi-instrument id="P1-I1"><midi-program>1</midi-program></midi-instrument></score-part></part-list>\n';
+		xml += '<part id="P1">\n';
 
-		//var score = newScore("Random.mscz", "piano", measures);
-		var score = newScore("Random.mscz", "x", measures); //creates a crash if eights rest are applied. don't know why
-		//var score = newScore("Random.mscz", "grand-piano", measures);
-		//var score = newScore("Random.mscz", "violin", measures);
-		
-		score.startCmd();
-		//trying to add a bass clef "F" but it does not work this way :-(
-		//score.appendPart("grand-piano");
-		//score.appendPartByMusicXmlId("grand-piano");
-
-		score.addText("title", "Sight Reading Trainer");
-		var trainingMeasures = measures; 
-		if(countIn){
-			trainingMeasures--;
+		var melodies = [{}, {}];
+		var music = null;
+		if(onlyCmajCB.checked){
+			var chords = planChords(measures);
+			var bass = levelStyle().bass;
+			music = staves.map(function(set, s){
+				return (0 < s && bass) ? heldStaff(set, chords, bass) : composeStaff(set, chords);
+			});
 		}
-		//score.addText("subtitle", "Time Signature: " + numerator + "/" + denominator +", Measures: " + trainingMeasures + ", Count in: " + strCountIn);
-		score.addText("composer", createConfigInfo());
-
-		var cursor = score.newCursor();
-		cursor.track = 0;
-		cursor.rewind(0);
-		
-		// write the time like 4/4 or 3/4 to the score direct after violin clef
-		var ts = newElement(Element.TIMESIG);
-		ts.timesig = fraction(numerator, denominator);
-		cursor.add(ts);
-		
-		setTempo(cursor, tempo);
-		
-		var realMeasures = Math.ceil(measures * denominator / numerator);
-		console.log("realMeasures: " + realMeasures);
-		var notes = realMeasures * 16; //number of 1/16th notes, always the highest possible value allowed
-		
-		if(countIn){		
-			console.log("add count in measure");
-			cursor.setDuration(1, 1);
-			cursor.addRest();
-			notes = notes - 16;
-		}
-		console.log("Number of sixteenth Notes to add: " + notes);
-		
-		validateMinMaxNote();
-		var maxNoteInt = getIntFromInput(maxNote);
-		console.log("maxNoteInt: " + maxNoteInt);
-		var minNoteInt = getIntFromInput(minNote);
-		console.log("minNoteInt: " + minNoteInt);
-
-		var noteSet = createNoteSet(minNoteInt, maxNoteInt);
-			
-		var measureIndex = realMeasures;
-		while(0 < measureIndex){
-			console.log("measureIndex/realMeasures: " + measureIndex + "/" + realMeasures);
-			measureIndex--;
-			var notesIndex = 16; //max allowed resolution
-			
-			//allow max number of rests in one measure to avoid measures which only contain rests...
-			var maxRestsInAMeasure = getFloatFromInput(maxRestsInput);
-			var restCount = 1;
-			//if true then the last note added was a rest. we don't want two subsequent rests
-			// independent from value of maxRestInAMeasure.
-			var noSubsequentRests = false;
-			
-			while(0 < notesIndex){ //max notes are sixteenth notes!!
-				var rand = Math.floor((Math.random() * 10) + 1);
-				//console.log("random duration: " + rand);
-				// whole note
-				if(wholeNoteCB.checked && (16 == notesIndex) && (1 == rand)){
-					console.log("add whole note");
-					cursor.setDuration(1, 1);
-					addRandomNote(noteSet, cursor);
-					noSubsequentRests = false;//fine to add a rest even though this was a whole note so there is no space
-					notesIndex = notesIndex - 16;
-					break;
+		var total = countIn ? measures + 1 : measures;
+		for(var m = 0; m < total; m++){
+			xml += '<measure number="' + (m + 1) + '">\n';
+			if(0 == m){
+				xml += "<attributes><divisions>4</divisions><key><fifths>0</fifths></key>";
+				xml += "<time><beats>4</beats><beat-type>4</beat-type></time>";
+				xml += "<staves>" + staves.length + "</staves>";
+				for(var c = 0; c < clefs.length; c++){
+					xml += '<clef number="' + (c + 1) + '"><sign>' + clefs[c] + "</sign><line>" + ("G" == clefs[c] ? 2 : 4) + "</line>" + (3 == layout ? "<clef-octave-change>-1</clef-octave-change>" : "") + "</clef>";
 				}
-				// whole rests
-				else if(wholeRestCB.checked && (16 == notesIndex) && (2 == rand)){
-					if(maxRestsInAMeasure < restCount){
-						continue;
-					}
-					if(noSubsequentRests) {
-						continue;
-					}
-					restCount++;
-					console.log("add whole rest");
-					cursor.setDuration(1, 1);
-					cursor.addRest();
-					noSubsequentRests = true;//next add must be a note
-					notesIndex = notesIndex - 16;
-					break;
-				}
-				// half note
-				else if(halfNoteCB.checked && (8 <= notesIndex) && (3 == rand)){
-					console.log("add half note");
-					//cursor.setDuration(3, 4);
-					cursor.setDuration(1, 2);
-					addRandomNote(noteSet, cursor);
-					noSubsequentRests = false;//next add might be a rest or note
-					notesIndex = notesIndex - 8;
-				}
-				// half rests
-				else if((halfRestCB.checked && 8 <= notesIndex) && (4 == rand)){
-					if(maxRestsInAMeasure < restCount){
-						continue;
-					}
-					if(noSubsequentRests) {
-						continue;
-					}
-					restCount++;
-					console.log("add half rest");
-					cursor.setDuration(1, 2);
-					cursor.addRest();
-					noSubsequentRests = true;//next add must be a note
-					notesIndex = notesIndex - 8;
-				}
-				// quarter note
-				else if(quarterNoteCB.checked && (4 <= notesIndex) && (5 == rand)){
-					console.log("add quarter note");
-					cursor.setDuration(1, 4);
-					addRandomNote(noteSet, cursor);
-					noSubsequentRests = false;//next add might be a rest or note
-					notesIndex = notesIndex - 4;
-				}
-				// quarter rests
-				else if(quarterRestCB.checked && (4 <= notesIndex) && (6 == rand)){
-					if(maxRestsInAMeasure < restCount){
-						continue;
-					}
-					if(noSubsequentRests) {
-						continue;
-					}
-					restCount++;
-					console.log("add quarter rest");
-					cursor.setDuration(1, 4);
-					cursor.addRest();
-					noSubsequentRests = true;//next add must be a note
-					notesIndex = notesIndex - 4;
-				}
-				// eights note
-				else if(eightsNoteCB.checked && (2 <= notesIndex) && (7 == rand)){
-					console.log("add eights note");
-					cursor.setDuration(1, 8);
-					addRandomNote(noteSet, cursor);
-					noSubsequentRests = false;//next add might be a rest or note
-					notesIndex = notesIndex - 2;
-				}
-				// eights rests
-				else if(eightsRestCB.checked && (2 <= notesIndex) && (8 == rand)){
-					if(maxRestsInAMeasure < restCount){
-						continue;
-					}
-					if(noSubsequentRests) {
-						continue;
-					}
-					restCount++;
-					console.log("add eights rest");
-					cursor.setDuration(1, 8);
-					cursor.addRest();
-					noSubsequentRests = true;//next add must be a note
-					notesIndex = notesIndex - 2;
-				}
-				// sixteenth note
-				else if(sixteenthNoteCB.checked && (1 <= notesIndex) && (9 == rand)){
-					console.log("add sixteenth note");
-					cursor.setDuration(1, 16);
-					addRandomNote(noteSet, cursor);
-					noSubsequentRests = false;//next add might be a rest or note
-					notesIndex--;
-				}
-				// sixteenth rest
-				else if(sixteenthRestCB.checked && (1 <= notesIndex) && (10 == rand)){
-					if(maxRestsInAMeasure < restCount){
-						continue;
-					}
-					if(noSubsequentRests) {
-						continue;
-					}
-					restCount++;
-					console.log("add sixteenth rest");
-					cursor.setDuration(1, 16);
-					cursor.addRest();
-					noSubsequentRests = true;//next add must be a note
-					notesIndex--;
+				xml += "</attributes>\n";
+				xml += '<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit>';
+				xml += "<per-minute>" + tempo + "</per-minute></metronome></direction-type>";
+				xml += '<staff>1</staff><sound tempo="' + tempo + '"/></direction>\n';
+			}
+			for(var s = 0; s < staves.length; s++){
+				if(0 < s) xml += "<backup><duration>16</duration></backup>\n";
+				var events = (countIn && 0 == m) ? [{ len: 16, rest: true }] : music ? music[s][countIn ? m - 1 : m]
+				           : randomMeasure(staves[s], melodies[s]);
+				for(var e = 0; e < events.length; e++){
+					xml += noteXml(events[e], s + 1);
 				}
 			}
-		}			
-
-		console.log("all notes set, end script");
-		//Qt.quit();
-		score.endCmd(false);
-	
+			xml += "</measure>\n";
+		}
+		return xml + "</part>\n</score-partwise>\n";
 	}
-	
 
-	
+	// first unused "Sight Reading <voice> <n>" in the MuseScore scores folder
+	function nextScoreName(folder, voiceName){
+		var base = "Sight Reading " + voiceName + " ";
+		for(var n = 1; ; n++){
+			var used = [".musicxml", ".mscz"].some(function(ext){
+				scoreFile.source = folder + base + n + ext;
+				return scoreFile.exists();
+			});
+			if(!used) return base + n;
+		}
+	}
+
+	function applySiteReadingTrainer(){
+		var tempo = getTempoFromInput(bpmValue);
+		var measures = getIntFromInput(numMeasures);
+
+		validateMinMaxNote();
+		var minNoteInt = getIntFromInput(minNote);
+		var noteSet = createNoteSet(minNoteInt, getIntFromInput(maxNote));
+		if(0 == noteSet.length) noteSet = [minNoteInt];
+
+		var folder = scoreFile.homePath() + "/Documents/MuseScore4/Scores/";
+		var layout = scoreType.currentIndex;
+		var title = nextScoreName(folder, voiceList()[voice.currentIndex].name);
+		var xml = createMusicXml(title, layout, noteSet, measures, countInCB.checked, tempo);
+
+		var path = folder + title + ".musicxml";
+		scoreFile.source = path;
+		if(!scoreFile.write(xml)){
+			statusLabel.text = "Could not write " + path;
+			return false;
+		}
+		if(!readScore(path)){
+			statusLabel.text = "Saved, but could not open " + path;
+			return false;
+		}
+		return true;
+	}
+
 	GridLayout {
             id: 'mainLayout'
-            anchors.fill: parent
-            anchors.margins: 10
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: 8
+            rowSpacing: 2
+            columnSpacing: 8
             columns: 2
 			rows: 21
             focus: true
@@ -960,20 +793,12 @@ MuseScore {
                 id: bpmValue
                 placeholderText: '50'
                 validator: DoubleValidator { bottom: 1;/* top: 512;*/ decimals: 1; notation: DoubleValidator.StandardNotation; }
-                implicitHeight: 28
+                implicitHeight: 24
+                topPadding: 2; bottomPadding: 2
                 // onTextChanged: { 
 					// //canvas.requestPaint(); 
 				// }
-				onEditingFinished: {
-					// console.log("onEditingFinished, bpmValue");
-					resetTrainingLevel();
-				}
-				onPressed: {
-					console.log("onPressed, bpmValue");
-					resetTrainingLevel();
-				}
 
-				  
             }
             Label {
                   text: qsTr("Num Measures:")
@@ -982,31 +807,28 @@ MuseScore {
                 id: numMeasures
                 placeholderText: '16'
                 validator: DoubleValidator { bottom: 1;/* top: 512;*/ decimals: 1; notation: DoubleValidator.StandardNotation; }
-                implicitHeight: 28
+                implicitHeight: 24
+                topPadding: 2; bottomPadding: 2
                 // onTextChanged: { 
 					// //canvas.requestPaint(); 
 				// }
-				onEditingFinished: {
-					// console.log("onEditingFinished, numMeasures");
-					resetTrainingLevel();
-				}
-				onPressed: {
-					console.log("onPressed, numMeasures");
-					resetTrainingLevel();
-				}
 
             }
 			
 			CheckBox {
+				Layout.preferredHeight: 22; padding: 0
+				id: showSettingsCB
+				text: "Show settings on score"
+				Layout.columnSpan: 2
+				checked: true
+			}
+			CheckBox {
+				Layout.preferredHeight: 22; padding: 0
 				id: countInCB
 				text: "Add count in measure"
 				Layout.columnSpan: 2
 				checked: true
 				//exclusiveGroup: exclusiveGroup
-				onClicked: { 
-					//console.log("onClicked: countInCB"); 
-					resetTrainingLevel();
-				}
 			}
 			
             Label {
@@ -1014,6 +836,7 @@ MuseScore {
 				  Layout.columnSpan: 2
             }
 			CheckBox {
+				Layout.preferredHeight: 22; padding: 0
 				id: wholeNoteCB
 				text: "whole"
 				checked: true
@@ -1039,6 +862,7 @@ MuseScore {
 			// }
 			
 			CheckBox {
+				Layout.preferredHeight: 22; padding: 0
 				id: halfNoteCB
 				text: "half"
 				checked: true
@@ -1048,6 +872,7 @@ MuseScore {
 				}
 			}
 			CheckBox {
+				Layout.preferredHeight: 22; padding: 0
 				id: quarterNoteCB
 				text: "quarter"
 				checked: true
@@ -1057,6 +882,7 @@ MuseScore {
 				}
 			}
 			CheckBox {
+				Layout.preferredHeight: 22; padding: 0
 				id: eightsNoteCB
 				text: "eights"
 				checked: true
@@ -1066,6 +892,7 @@ MuseScore {
 				}
 			}
 			CheckBox {
+				Layout.preferredHeight: 22; padding: 0
 				id: sixteenthNoteCB
 				text: "sixteenth"
 				checked: true
@@ -1096,7 +923,8 @@ MuseScore {
                 id: maxRestsInput
                 placeholderText: '1'
                 validator: DoubleValidator { bottom: 1;/* top: 512;*/ decimals: 1; notation: DoubleValidator.StandardNotation; }
-                implicitHeight: 28
+                implicitHeight: 24
+                topPadding: 2; bottomPadding: 2
                 //onTextChanged: { canvas.requestPaint(); }
 				onEditingFinished: {
 					// console.log("onEditingFinished, maxRestsInput");
@@ -1109,6 +937,7 @@ MuseScore {
 				
             }
 			CheckBox {
+				Layout.preferredHeight: 22; padding: 0
 				id: wholeRestCB
 				text: "whole"
 				checked: true
@@ -1118,6 +947,7 @@ MuseScore {
 				}
 			}
 			CheckBox {
+				Layout.preferredHeight: 22; padding: 0
 				id: halfRestCB
 				text: "half"
 				checked: true
@@ -1127,6 +957,7 @@ MuseScore {
 				}
 			}
 			CheckBox {
+				Layout.preferredHeight: 22; padding: 0
 				id: quarterRestCB
 				text: "quarter"
 				checked: true
@@ -1136,6 +967,7 @@ MuseScore {
 				}
 			}
 			CheckBox {
+				Layout.preferredHeight: 22; padding: 0
 				id: eightsRestCB
 				text: "eights"
 				checked: true
@@ -1145,6 +977,7 @@ MuseScore {
 				}
 			}
 			CheckBox {
+				Layout.preferredHeight: 22; padding: 0
 				id: sixteenthRestCB
 				text: "sixteenth"
 				checked: true
@@ -1179,11 +1012,32 @@ MuseScore {
 				  Layout.columnSpan: 2
             }
 			Label {
-                  text: qsTr("(Note: min <= max!!, 47 < min < max < 89)")
+                  text: qsTr("(Note: min <= max!!, 35 < min < max < 89)")
 				  Layout.columnSpan: 2
             }
 
+			Label {
+				text: qsTr("Voice / Instrument:")
+			}
+			ComboBox {
+				Layout.preferredHeight: 24; topPadding: 0; bottomPadding: 0
+				id: voice
+				currentIndex: 4
+				model: ["Bass", "Tenor", "Alto", "Soprano", "Piano", "Clarinet", "Guitar"]
+				onActivated: applyVoice(currentIndex)
+			}
+			Label {
+				text: qsTr("Clef:")
+			}
+			ComboBox {
+				Layout.preferredHeight: 24; topPadding: 0; bottomPadding: 0
+				id: scoreType
+				implicitWidth: 180
+				model: ["Piano (both clefs)", "Treble", "Bass", "Treble 8vb"]
+			}
+
 			CheckBox {
+				Layout.preferredHeight: 22; padding: 0
 				id: onlyCmajCB
 				text: "Only Cmaj"
 				Layout.columnSpan: 2
@@ -1201,8 +1055,9 @@ MuseScore {
             TextField {
 				id: maxNote
 				placeholderText: '72'
-				validator: IntValidator { bottom: 49; top: 88;}
-				implicitHeight: 28
+				validator: IntValidator { bottom: 37; top: 88;}
+				implicitHeight: 24
+                topPadding: 2; bottomPadding: 2
 				//                  onTextChanged: { canvas.requestPaint(); }
 				// onTextChanged: { 
 					// console.log("onTextChanged: maxNote");
@@ -1225,8 +1080,9 @@ MuseScore {
             TextField {
 				id: minNote
 				placeholderText: '48'
-				validator: IntValidator { bottom: 48; top: 87;}
-				implicitHeight: 28
+				validator: IntValidator { bottom: 36; top: 87;}
+				implicitHeight: 24
+                topPadding: 2; bottomPadding: 2
 				// onTextChanged: { 
 					// console.log("onTextChanged: minNote");
 					// resetTrainingLevel();
@@ -1244,41 +1100,20 @@ MuseScore {
 			
 			Label {
                   id: trainingLevelLabel
-				  text: qsTr("Training Level: ")
+				  text: qsTr("Difficulty:")
 				  Layout.columnSpan: 2
             }
 			
 			ComboBox {
+				Layout.preferredHeight: 24; topPadding: 0; bottomPadding: 0
 				id: trainingLevel
 				Layout.columnSpan: 2
 				currentIndex: 0
 				width: parent.width
 				//implicitHeight: 50
 				implicitWidth: 380
-				model: ["1: user defined",
-				"2: just C4, whole + half note", 
-				"3: C4, D4, whole + half note", 
-				"4: C4 - E4, whole + half note", 
-				"5: C4 - F4, whole + half note", 
-				"6: C4 - G4, whole + half note", 
-				"7: C4 - A4, whole + half note", 
-				"8: C4 - B4, whole + half note", 
-				"9: C4 - C5, whole + half note", 
-				"10: C4 - D5, whole + half note", 
-				"11: C4 - E5, whole + half note", 
-				"12: C4 - F5, whole + half note", 
-				"13: C4 - G5, whole + half note", 
-				"14: C4 - A5, whole + half note", 
-				"15: C4, 4th note, 4th rest", 
-				"16: C4, half/4th note, half/4th rest", 
-				"17: C4, half/4th/8th note, half/4th/8th rest", 
-				"18: undefined", 
-				"19: undefined", 
-				"20: undefined"]
-				onCurrentIndexChanged: {
-					//trainingLevelLabel.text = "Training Level: Last level: " + (currentIndex+1)
-					setTrainingLevel(currentIndex);
-				}
+				model: ["Custom", "1: Beginner", "2: Easy", "3: Intermediate", "4: Advanced", "5: Expert"]
+				onActivated: setTrainingLevel(currentIndex)
 			}
 			
             // Button {
@@ -1290,40 +1125,42 @@ MuseScore {
 						// resetToDefaultConfig();
                   // }
             // }
+			Label {
+				id: statusLabel
+				visible: text != ""
+				Layout.columnSpan: 2
+				Layout.maximumWidth: 380
+				wrapMode: Text.WordWrap
+				color: "red"
+			}
             Button {
+            	Layout.preferredHeight: 26; topPadding: 2; bottomPadding: 2
                   id: applyButton
                   //Layout.columnSpan: 2
                   text: qsTranslate("PrefsDialogBase", "Create Training Sheet")
                   onClicked: {
-                        applySiteReadingTrainer();
-                        pluginId.parent.Window.window.close();
-						Qt.quit();
+                        if(applySiteReadingTrainer()) quit();
                   }
             }
             Button {
+            	Layout.preferredHeight: 26; topPadding: 2; bottomPadding: 2
                   id: cancelButton
                   //Layout.columnSpan: 2
                   text: qsTranslate("PrefsDialogBase", "Exit")
                   onClicked: {
-                        pluginId.parent.Window.window.close();
-						Qt.quit();
+                        quit();
                   }
             }
       }
 
       Keys.onEscapePressed: {
-            pluginId.parent.Window.window.close();
-			Qt.quit();
+            quit();
       }
       Keys.onReturnPressed: {
-            applySiteReadingTrainer();
-            pluginId.parent.Window.window.close();
-			Qt.quit();
+            if(applySiteReadingTrainer()) quit();
       }
       Keys.onEnterPressed: {
-            applySiteReadingTrainer();
-            pluginId.parent.Window.window.close();
-			Qt.quit();
+            if(applySiteReadingTrainer()) quit();
       }
 	  // Keys.onPressed: {
 		// console.log("event.key: " + event.key);
