@@ -6,6 +6,13 @@
 //  GitHub: https://github.com/kspgh/sight-reading-trainer
 //  
 //
+//  Version: 2.0.0
+//  - works with MuseScore 4; each sheet is created as a new score
+//  - voice and instrument range presets
+//  - musical structure: rhythm patterns, question/answer phrases, chord progressions
+//  - five difficulty levels replace the training levels
+//  - showing the settings on the score is optional
+//
 //  Version: 1.0.6
 //	- Corrected the title of the training score from "Site Reading Trainer" to "Sight Reading Trainer"
 //
@@ -54,7 +61,7 @@ import FileIO 3.0
 MuseScore {
 	title: "Sight Reading Trainer"
 	menuPath: "Plugins.SightReadingTrainer"
-	version: "1.0.6"
+	version: "2.0.0"
 	description: qsTr("Creates random notes and rests to train sight reading")
 	pluginType: "dialog"
 	requiresScore: false
