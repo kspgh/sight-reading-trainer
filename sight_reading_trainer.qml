@@ -49,6 +49,8 @@
 //
 //  Copyright (C) 2022 Karsten Spriestersbach
 //                Thanks to jeetee for support with tempo changes
+//  Copyright (C) 2026 Tom Harrison (version 2.0.0)
+//                Thanks to Mitch Curtis for the first MuseScore 4 fixes
 //=============================================================================
 import QtQuick
 import QtQuick.Controls

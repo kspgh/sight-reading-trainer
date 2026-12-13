@@ -101,6 +101,13 @@ With **Only Cmaj** unticked, sharps are included and notes and rests are chosen 
 - **Changes to the plugin have no effect:** quit MuseScore completely and reopen it.
 - **"Could not write" message:** check that `Documents/MuseScore4/Scores` exists in your home folder. The plugin always saves there.
 
+## Credits
+
+- [Karsten Spriestersbach](https://github.com/kspgh) wrote the [original plugin](https://github.com/kspgh/sight-reading-trainer).
+- jeetee helped the original with tempo changes.
+- [Mitch Curtis](https://github.com/mitchcurtis) made the [first fixes for MuseScore 4](https://github.com/kspgh/sight-reading-trainer/pull/2).
+- Tom Harrison developed version 2.0.0.
+
 ## License
 
 See [LICENSE](LICENSE).
