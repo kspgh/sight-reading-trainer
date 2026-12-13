@@ -52,6 +52,7 @@ import MuseScore
 import FileIO 3.0
 
 MuseScore {
+	title: "Sight Reading Trainer"
 	menuPath: "Plugins.SightReadingTrainer"
 	version: "1.0.6"
 	description: qsTr("Creates random notes and rests to train sight reading")
