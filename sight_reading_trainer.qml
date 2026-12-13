@@ -640,6 +640,9 @@ function createNoteSet(minNoteInt, maxNoteInt){
 	// Index 0 is a repeated note, 1 a 2nd, 2 a 3rd ... 7 an octave, 8 anything wider.
 	property var intervalWeights: [10, 40, 22, 12, 9, 3, 2, 1.5, 0.5]
 
+	// The same, for notes between the chord notes: nearly always a step.
+	property var passingWeights: [6, 75, 12, 4, 2, 0.5, 0.3, 0.2, 0.1]
+
 	// position of a pitch on the staff (C sharp counts as C)
 	function staffStep(pitch){
 		var steps = [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6];
@@ -648,7 +651,8 @@ function createNoteSet(minNoteInt, maxNoteInt){
 
 	// Pick an interval size by weight, then one of the notes that far from the
 	// previous one. Only interval sizes that fit in the note range are considered.
-	function pickPitch(noteSet, previous){
+	function pickPitch(noteSet, previous, weights){
+		var chances = weights || intervalWeights;
 		if(undefined === previous){
 			return noteSet[Math.floor(Math.random() * noteSet.length)];
 		}
@@ -660,11 +664,11 @@ function createNoteSet(minNoteInt, maxNoteInt){
 		}
 		var sizes = Object.keys(groups);
 		var total = 0;
-		for(var j = 0; j < sizes.length; j++) total += intervalWeights[sizes[j]];
+		for(var j = 0; j < sizes.length; j++) total += chances[sizes[j]];
 		var r = Math.random() * total;
 		var k = 0;
-		while(k < sizes.length - 1 && r >= intervalWeights[sizes[k]]){
-			r -= intervalWeights[sizes[k]];
+		while(k < sizes.length - 1 && r >= chances[sizes[k]]){
+			r -= chances[sizes[k]];
 			k++;
 		}
 		var notes = groups[sizes[k]];
@@ -715,12 +719,188 @@ function createNoteSet(minNoteInt, maxNoteInt){
 		return events;
 	}
 
+	// ---- Structured music (used when "Only Cmaj" is ticked) ----
+	// 4-bar phrases in question/answer pairs over a chord progression, with
+	// rhythms built from cells that line up with the beat.
+
+	// Chords are scale degrees: 0 = C, 1 = Dm, 3 = F, 4 = G, 5 = Am.
+	// A question ends away from C; its answer repeats the first two bars
+	// and closes G - C.
+	function planChords(measures){
+		var questions = [[0, 3, 0, 4], [0, 5, 3, 4], [0, 4, 5, 3], [0, 3, 1, 4]];
+		var chords = [];
+		var question;
+		for(var i = 0; i < measures; i++){
+			var bar = i % 4;
+			if(0 == i % 8) question = questions[Math.floor(Math.random() * questions.length)];
+			var answering = (i % 8) >= 4;
+			chords.push(answering ? [question[0], question[1], 4, 0][bar] : question[bar]);
+		}
+		// finish with a cadence
+		chords[measures - 1] = 0;
+		if(1 < measures) chords[measures - 2] = (chords[measures - 2] == 0) ? 4 : chords[measures - 2];
+		return chords;
+	}
+
+	// Rhythm patterns in 16ths; a negative number is a rest.
+	function rhythmCells(){
+		var whole = wholeNoteCB.checked, half = halfNoteCB.checked, quarter = quarterNoteCB.checked;
+		var eighth = eightsNoteCB.checked, sixteenth = sixteenthNoteCB.checked;
+		var cells = [
+			{ use: whole,                  weight: 1, parts: [16] },
+			{ use: wholeRestCB.checked,    weight: 0.3, parts: [-16] },
+			{ use: half,                   weight: 3, parts: [8] },
+			{ use: halfRestCB.checked,     weight: 0.5, parts: [-8] },
+			{ use: quarter && eighth,      weight: 2, parts: [6, 2] },
+			{ use: quarter,                weight: 5, parts: [4] },
+			{ use: quarterRestCB.checked,  weight: 1, parts: [-4] },
+			{ use: eighth,                 weight: 4, parts: [2, 2] },
+			{ use: eightsRestCB.checked && eighth,       weight: 0.5, parts: [-2, 2] },
+			{ use: sixteenth,              weight: 1, parts: [1, 1, 1, 1] },
+			{ use: eighth && sixteenth,    weight: 1, parts: [2, 1, 1] },
+			{ use: eighth && sixteenth,    weight: 1, parts: [1, 1, 2] },
+			{ use: sixteenthRestCB.checked && sixteenth, weight: 0.3, parts: [-1, 1, 1, 1] }
+		];
+		return cells.filter(function(cell){ return cell.use; });
+	}
+
+	function cellLength(cell){
+		return cell.parts.reduce(function(sum, part){ return sum + Math.abs(part); }, 0);
+	}
+
+	// Fill a bar from the start up to "until" (in 16ths).
+	function fillBar(until){
+		var cells = rhythmCells();
+		var maxRests = getFloatFromInput(maxRestsInput);
+		var events = [];
+		var pos = 0;
+		var rests = 0;
+		while(pos < until){
+			var lastWasRest = 0 < events.length && events[events.length - 1].rest;
+			var choices = cells.filter(function(cell){
+				var len = cellLength(cell);
+				// whole bar cells start the bar, half bar cells start on beat 1 or 3
+				if(pos + len > until || (16 == len && 0 != pos) || (8 == len && 0 != pos % 8)) return false;
+				var count = cell.parts.filter(function(part){ return part < 0; }).length;
+				if(0 < count && (rests + count > maxRests || (lastWasRest && cell.parts[0] < 0))) return false;
+				return true;
+			});
+			if(0 == choices.length){
+				// nothing selected fits: fill with a rest
+				var f = 16;
+				while(f > until - pos || 0 != pos % f) f /= 2;
+				events.push({ len: f, rest: true });
+				pos += f;
+				continue;
+			}
+			var total = choices.reduce(function(sum, cell){ return sum + cell.weight; }, 0);
+			var r = Math.random() * total;
+			var k = 0;
+			while(k < choices.length - 1 && r >= choices[k].weight){
+				r -= choices[k].weight;
+				k++;
+			}
+			choices[k].parts.forEach(function(part){
+				events.push({ len: Math.abs(part), rest: part < 0 });
+				if(part < 0) rests++;
+				pos += Math.abs(part);
+			});
+		}
+		return events;
+	}
+
+	// The last bar of a phrase settles on a long note where the settings allow.
+	function phraseEndRhythm(){
+		if(wholeNoteCB.checked && (!halfNoteCB.checked || Math.random() < 0.4)){
+			return [{ len: 16, rest: false }];
+		}
+		if(halfNoteCB.checked){
+			return fillBar(8).concat([{ len: 8, rest: false }]);
+		}
+		var events = fillBar(16);
+		for(var tries = 0; tries < 30 && events[events.length - 1].rest; tries++){
+			events = fillBar(16);
+		}
+		return events;
+	}
+
+	function chordNotes(noteSet, chord){
+		var scale = [0, 2, 4, 5, 7, 9, 11];
+		var tones = [scale[chord], scale[(chord + 2) % 7], scale[(chord + 4) % 7]];
+		return noteSet.filter(function(pitch){ return tones.indexOf(pitch % 12) >= 0; });
+	}
+
+	// The closing note: the nearest C, or for a question the nearest chord note other than C.
+	function cadenceNote(noteSet, chord, home, previous){
+		var notes = home ? noteSet.filter(function(pitch){ return 0 == pitch % 12; })
+		                 : chordNotes(noteSet, chord).filter(function(pitch){ return 0 != pitch % 12; });
+		if(0 == notes.length) notes = chordNotes(noteSet, chord);
+		if(0 == notes.length) notes = noteSet;
+		if(undefined === previous) return notes[0];
+		return notes.reduce(function(best, pitch){
+			return Math.abs(pitch - previous) < Math.abs(best - previous) ? pitch : best;
+		});
+	}
+
+	// Chord notes on beats 1 and 3, mostly steps in between.
+	function addPitches(rhythm, noteSet, chord, ending, melody){
+		var last = -1;
+		for(var i = 0; i < rhythm.length; i++){
+			if(!rhythm[i].rest) last = i;
+		}
+		var pos = 0;
+		return rhythm.map(function(part, i){
+			var event = { len: part.len, rest: part.rest };
+			var strong = 0 == pos % 8;
+			pos += part.len;
+			if(event.rest) return event;
+			if(ending && i == last){
+				event.pitch = cadenceNote(noteSet, chord, "home" == ending, melody.pitch);
+			}else{
+				var tones = chordNotes(noteSet, chord);
+				event.pitch = (strong && 0 < tones.length) ? pickPitch(tones, melody.pitch)
+				                                          : pickPitch(noteSet, melody.pitch, passingWeights);
+			}
+			melody.pitch = event.pitch;
+			return event;
+		});
+	}
+
+	// All the bars for one staff.
+	function composeStaff(noteSet, chords){
+		var bars = [];
+		var rhythms = [];
+		var melody = {};
+		for(var i = 0; i < chords.length; i++){
+			var bar = i % 4;
+			var finalBar = i == chords.length - 1;
+			var answering = (i % 8) >= 4;
+			if(answering && bar < 2 && !finalBar){
+				// the answer starts the way its question did
+				rhythms.push(rhythms[i - 4]);
+				bars.push(bars[i - 4]);
+				for(var e = 0; e < bars[i].length; e++){
+					if(!bars[i][e].rest) melody.pitch = bars[i][e].pitch;
+				}
+				continue;
+			}
+			var ending = (finalBar || (answering && 3 == bar)) ? "home" : (3 == bar ? "open" : "");
+			var rhythm;
+			if(ending) rhythm = phraseEndRhythm();
+			else if(2 == bar && Math.random() < 0.5) rhythm = rhythms[i - 2];
+			else rhythm = fillBar(16);
+			rhythms.push(rhythm);
+			bars.push(addPitches(rhythm, noteSet, chords[i], ending, melody));
+		}
+		return bars;
+	}
+
 	function escapeXml(text){
 		return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 	}
 
 	function noteXml(event, staff){
-		var types = { 16: "whole", 8: "half", 4: "quarter", 2: "eighth", 1: "16th" };
+		var types = { 16: "whole", 8: "half", 6: "quarter", 4: "quarter", 2: "eighth", 1: "16th" };
 		var xml = "<note>";
 		if(event.rest){
 			xml += (16 == event.len) ? '<rest measure="yes"/>' : "<rest/>";
@@ -733,7 +913,7 @@ function createNoteSet(minNoteInt, maxNoteInt){
 			xml += "<octave>" + (Math.floor(event.pitch / 12) - 1) + "</octave></pitch>";
 		}
 		xml += "<duration>" + event.len + "</duration><voice>" + (staff * 4 - 3) + "</voice>";
-		xml += "<type>" + types[event.len] + "</type><staff>" + staff + "</staff></note>\n";
+		xml += "<type>" + types[event.len] + "</type>" + (6 == event.len ? "<dot/>" : "") + "<staff>" + staff + "</staff></note>\n";
 		return xml;
 	}
 
@@ -755,6 +935,11 @@ function createNoteSet(minNoteInt, maxNoteInt){
 		xml += '<part id="P1">\n';
 
 		var melodies = [{}, {}];
+		var music = null;
+		if(onlyCmajCB.checked){
+			var chords = planChords(measures);
+			music = staves.map(function(set){ return composeStaff(set, chords); });
+		}
 		var total = countIn ? measures + 1 : measures;
 		for(var m = 0; m < total; m++){
 			xml += '<measure number="' + (m + 1) + '">\n';
@@ -772,7 +957,8 @@ function createNoteSet(minNoteInt, maxNoteInt){
 			}
 			for(var s = 0; s < staves.length; s++){
 				if(0 < s) xml += "<backup><duration>16</duration></backup>\n";
-				var events = (countIn && 0 == m) ? [{ len: 16, rest: true }] : randomMeasure(staves[s], melodies[s]);
+				var events = (countIn && 0 == m) ? [{ len: 16, rest: true }] : music ? music[s][countIn ? m - 1 : m]
+				           : randomMeasure(staves[s], melodies[s]);
 				for(var e = 0; e < events.length; e++){
 					xml += noteXml(events[e], s + 1);
 				}
