@@ -60,7 +60,7 @@ MuseScore {
 	id: 'pluginId'
 
 	width: 400
-	height: 660
+	height: 684
 
 function createNoteSet(minNoteInt, maxNoteInt){
 		var cMajor = [0, 2, 4, 5, 7, 9, 11];
@@ -132,6 +132,7 @@ function createNoteSet(minNoteInt, maxNoteInt){
 		property alias bpmValue: bpmValue.text
 		property alias numMeasures: numMeasures.text
 		property alias countInCB: countInCB.checked
+		property alias showSettingsCB: showSettingsCB.checked
 		property alias wholeNoteCB: wholeNoteCB.checked
 		property alias halfNoteCB: halfNoteCB.checked
 		property alias quarterNoteCB: quarterNoteCB.checked
@@ -744,7 +745,9 @@ function createNoteSet(minNoteInt, maxNoteInt){
 
 		var xml = '<?xml version="1.0" encoding="UTF-8"?>\n<score-partwise version="4.0">\n';
 		xml += "<work><work-title>" + escapeXml(title) + "</work-title></work>\n";
-		xml += '<identification><creator type="composer">' + escapeXml(createConfigInfo()) + "</creator></identification>\n";
+		if(showSettingsCB.checked){
+			xml += '<identification><creator type="composer">' + escapeXml(createConfigInfo()) + "</creator></identification>\n";
+		}
 		xml += '<part-list><score-part id="P1"><part-name>Piano</part-name>';
 		xml += '<score-instrument id="P1-I1"><instrument-name>Piano</instrument-name></score-instrument>';
 		xml += '<midi-instrument id="P1-I1"><midi-program>1</midi-program></midi-instrument></score-part></part-list>\n';
@@ -930,6 +933,13 @@ function createNoteSet(minNoteInt, maxNoteInt){
 
             }
 			
+			CheckBox {
+				Layout.preferredHeight: 22; padding: 0
+				id: showSettingsCB
+				text: "Show settings on score"
+				Layout.columnSpan: 2
+				checked: true
+			}
 			CheckBox {
 				Layout.preferredHeight: 22; padding: 0
 				id: countInCB
